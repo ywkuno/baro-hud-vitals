@@ -1,5 +1,5 @@
 local ID = "CrewHealthDisplayLua"
-local ModVersion = "2.1.0"
+local ModVersion = "2.2.0"
 
 local PanelWidth = 260
 local Margin = 18
@@ -72,15 +72,13 @@ local function parseBool(value, fallback)
     return fallback
 end
 
-local function parseAnchorPreset(value)
-    local preset = string.lower(tostring(value or ""))
-    preset = string.gsub(preset, "%s+", "")
-    if preset == "" then return nil end
-    if preset == "topleft" or preset == "top-left" or preset == "tl" then return 0.0, 0.0 end
-    if preset == "topright" or preset == "top-right" or preset == "tr" then return 1.0, 0.0 end
-    if preset == "bottomleft" or preset == "bottom-left" or preset == "bl" then return 0.0, 1.0 end
-    if preset == "bottomright" or preset == "bottom-right" or preset == "br" then return 1.0, 1.0 end
-    return nil
+local function cycleOption(current, options)
+    for index, option in ipairs(options) do
+        if current == option then
+            return options[(index % #options) + 1]
+        end
+    end
+    return options[1]
 end
 
 local function getFont(scale)
@@ -320,8 +318,8 @@ local function openSettingsBox()
         "Crew Health Display",
         "",
         { "Apply", "Reset", "Close" },
-        Vector2(0.33, 0.55),
-        Point(520, 520))
+        Vector2(0.34, 0.58),
+        Point(560, 560))
 
     if settingsBox == nil or settingsBox.Content == nil then return end
     settingsBox.DrawOnTop = true
@@ -332,16 +330,55 @@ local function openSettingsBox()
         false,
         GUI.Anchor.CenterLeft)
     root.Stretch = true
-    root.RelativeSpacing = 0.045
+    root.RelativeSpacing = 0.035
+
+    local pendingScale = displayScale
+    local pendingMode = displayMode
+    local pendingSort = sortMode
+    local pendingShowInjuredOnly = showInjuredOnly
+    local pendingMaxRows = maxRows
+    local pendingOpacity = panelOpacity
+
+    local function setButtonText(button, text)
+        if button ~= nil then
+            button.Text = text
+        end
+    end
+
+    local function addSmallButton(parent, width, text, tooltip, onClick)
+        local button = GUI.Button(
+            GUI.RectTransform(Vector2(width, 0.92), parent.RectTransform),
+            text,
+            GUI.Alignment.Center,
+            "GUIButtonSmall")
+        button.ForceUpperCase = ForceUpperCase.No
+        button.ToolTip = tooltip or text
+        button.OnClicked = function()
+            if onClick ~= nil then onClick(button) end
+            return true
+        end
+        return button
+    end
 
     GUI.TextBlock(GUI.RectTransform(Vector2(1.0, 0.16), root.RectTransform), "Size", nil, GUI.Style.Fonts[Identifier("SubHeadingFont")], GUI.Alignment.CenterLeft, false).ForceUpperCase = ForceUpperCase.No
 
     local scaleRow = GUI.LayoutGroup(GUI.RectTransform(Vector2(1.0, 0.20), root.RectTransform), true, GUI.Anchor.CenterLeft)
     scaleRow.Stretch = true
     scaleRow.RelativeSpacing = 0.04
-    GUI.TextBlock(GUI.RectTransform(Vector2(0.45, 1.0), scaleRow.RectTransform), string.format("Scale (%.2f-%.2f)", MinDisplayScale, MaxDisplayScale), nil, GUI.Style.Fonts[Identifier("SmallFont")], GUI.Alignment.CenterLeft, false).ForceUpperCase = ForceUpperCase.No
-    local scaleInput = GUI.TextBox(GUI.RectTransform(Vector2(0.32, 0.92), scaleRow.RectTransform), string.format("%.2f", displayScale), nil, GUI.Style.Fonts[Identifier("SmallFont")], GUI.Alignment.Center, false)
-    GUI.TextBlock(GUI.RectTransform(Vector2(0.19, 1.0), scaleRow.RectTransform), string.format("%.2fx", displayScale), nil, GUI.Style.Fonts[Identifier("SmallFont")], GUI.Alignment.Center, false).ForceUpperCase = ForceUpperCase.No
+    GUI.TextBlock(GUI.RectTransform(Vector2(0.30, 1.0), scaleRow.RectTransform), "Scale", nil, GUI.Style.Fonts[Identifier("SmallFont")], GUI.Alignment.CenterLeft, false).ForceUpperCase = ForceUpperCase.No
+    local scaleValueButton
+    addSmallButton(scaleRow, 0.16, "-", "Reduce HUD scale", function()
+        pendingScale = clampAndSnapScale(pendingScale - DisplayScaleStep)
+        setButtonText(scaleValueButton, string.format("%.2fx", pendingScale))
+    end)
+    scaleValueButton = addSmallButton(scaleRow, 0.28, string.format("%.2fx", pendingScale), "Current HUD scale", function()
+        pendingScale = DefaultDisplayScale
+        setButtonText(scaleValueButton, string.format("%.2fx", pendingScale))
+    end)
+    addSmallButton(scaleRow, 0.16, "+", "Increase HUD scale", function()
+        pendingScale = clampAndSnapScale(pendingScale + DisplayScaleStep)
+        setButtonText(scaleValueButton, string.format("%.2fx", pendingScale))
+    end)
 
     GUI.TextBlock(GUI.RectTransform(Vector2(1.0, 0.16), root.RectTransform), "Position", nil, GUI.Style.Fonts[Identifier("SubHeadingFont")], GUI.Alignment.CenterLeft, false).ForceUpperCase = ForceUpperCase.No
 
@@ -357,48 +394,86 @@ local function openSettingsBox()
     GUI.TextBlock(GUI.RectTransform(Vector2(0.45, 1.0), yRow.RectTransform), "Y (0 top, 1 bottom)", nil, GUI.Style.Fonts[Identifier("SmallFont")], GUI.Alignment.CenterLeft, false).ForceUpperCase = ForceUpperCase.No
     local yInput = GUI.TextBox(GUI.RectTransform(Vector2(0.32, 0.92), yRow.RectTransform), string.format("%.3f", positionY), nil, GUI.Style.Fonts[Identifier("SmallFont")], GUI.Alignment.Center, false)
 
-    local appearanceRow = GUI.LayoutGroup(GUI.RectTransform(Vector2(1.0, 0.20), root.RectTransform), true, GUI.Anchor.CenterLeft)
-    appearanceRow.Stretch = true
-    appearanceRow.RelativeSpacing = 0.04
-    GUI.TextBlock(GUI.RectTransform(Vector2(0.30, 1.0), appearanceRow.RectTransform), "Anchor", nil, GUI.Style.Fonts[Identifier("SmallFont")], GUI.Alignment.CenterLeft, false).ForceUpperCase = ForceUpperCase.No
-    local anchorInput = GUI.TextBox(GUI.RectTransform(Vector2(0.26, 0.92), appearanceRow.RectTransform), "", nil, GUI.Style.Fonts[Identifier("SmallFont")], GUI.Alignment.Center, false)
-    GUI.TextBlock(GUI.RectTransform(Vector2(0.18, 1.0), appearanceRow.RectTransform), "Opacity", nil, GUI.Style.Fonts[Identifier("SmallFont")], GUI.Alignment.CenterLeft, false).ForceUpperCase = ForceUpperCase.No
-    local opacityInput = GUI.TextBox(GUI.RectTransform(Vector2(0.18, 0.92), appearanceRow.RectTransform), tostring(panelOpacity), nil, GUI.Style.Fonts[Identifier("SmallFont")], GUI.Alignment.Center, false)
+    local anchorRow = GUI.LayoutGroup(GUI.RectTransform(Vector2(1.0, 0.18), root.RectTransform), true, GUI.Anchor.CenterLeft)
+    anchorRow.Stretch = true
+    anchorRow.RelativeSpacing = 0.035
+    GUI.TextBlock(GUI.RectTransform(Vector2(0.22, 1.0), anchorRow.RectTransform), "Anchor", nil, GUI.Style.Fonts[Identifier("SmallFont")], GUI.Alignment.CenterLeft, false).ForceUpperCase = ForceUpperCase.No
+    addSmallButton(anchorRow, 0.17, "TL", "Top-left corner", function() xInput.Text = "0.000"; yInput.Text = "0.000" end)
+    addSmallButton(anchorRow, 0.17, "TR", "Top-right corner", function() xInput.Text = "1.000"; yInput.Text = "0.000" end)
+    addSmallButton(anchorRow, 0.17, "BL", "Bottom-left corner", function() xInput.Text = "0.000"; yInput.Text = "1.000" end)
+    addSmallButton(anchorRow, 0.17, "BR", "Bottom-right corner", function() xInput.Text = "1.000"; yInput.Text = "1.000" end)
+
+    local opacityRow = GUI.LayoutGroup(GUI.RectTransform(Vector2(1.0, 0.18), root.RectTransform), true, GUI.Anchor.CenterLeft)
+    opacityRow.Stretch = true
+    opacityRow.RelativeSpacing = 0.04
+    GUI.TextBlock(GUI.RectTransform(Vector2(0.30, 1.0), opacityRow.RectTransform), "Opacity", nil, GUI.Style.Fonts[Identifier("SmallFont")], GUI.Alignment.CenterLeft, false).ForceUpperCase = ForceUpperCase.No
+    local opacityValueButton
+    addSmallButton(opacityRow, 0.16, "-", "Reduce panel opacity", function()
+        pendingOpacity = math.floor(clamp(pendingOpacity - 10, MinPanelOpacity, MaxPanelOpacity) + 0.5)
+        setButtonText(opacityValueButton, tostring(pendingOpacity))
+    end)
+    opacityValueButton = addSmallButton(opacityRow, 0.28, tostring(pendingOpacity), "Current panel opacity", function()
+        pendingOpacity = DefaultPanelOpacity
+        setButtonText(opacityValueButton, tostring(pendingOpacity))
+    end)
+    addSmallButton(opacityRow, 0.16, "+", "Increase panel opacity", function()
+        pendingOpacity = math.floor(clamp(pendingOpacity + 10, MinPanelOpacity, MaxPanelOpacity) + 0.5)
+        setButtonText(opacityValueButton, tostring(pendingOpacity))
+    end)
 
     local behaviorRow = GUI.LayoutGroup(GUI.RectTransform(Vector2(1.0, 0.20), root.RectTransform), true, GUI.Anchor.CenterLeft)
     behaviorRow.Stretch = true
     behaviorRow.RelativeSpacing = 0.04
+    local modeButton
     GUI.TextBlock(GUI.RectTransform(Vector2(0.22, 1.0), behaviorRow.RectTransform), "Mode", nil, GUI.Style.Fonts[Identifier("SmallFont")], GUI.Alignment.CenterLeft, false).ForceUpperCase = ForceUpperCase.No
-    local modeInput = GUI.TextBox(GUI.RectTransform(Vector2(0.23, 0.92), behaviorRow.RectTransform), displayMode, nil, GUI.Style.Fonts[Identifier("SmallFont")], GUI.Alignment.Center, false)
-    GUI.TextBlock(GUI.RectTransform(Vector2(0.18, 1.0), behaviorRow.RectTransform), "Sort", nil, GUI.Style.Fonts[Identifier("SmallFont")], GUI.Alignment.CenterLeft, false).ForceUpperCase = ForceUpperCase.No
-    local sortInput = GUI.TextBox(GUI.RectTransform(Vector2(0.27, 0.92), behaviorRow.RectTransform), sortMode, nil, GUI.Style.Fonts[Identifier("SmallFont")], GUI.Alignment.Center, false)
+    modeButton = addSmallButton(behaviorRow, 0.28, pendingMode, "Cycle HUD display mode", function()
+        pendingMode = cycleOption(pendingMode, { "compact", "normal", "detailed" })
+        setButtonText(modeButton, pendingMode)
+    end)
+    local sortButton
+    GUI.TextBlock(GUI.RectTransform(Vector2(0.17, 1.0), behaviorRow.RectTransform), "Sort", nil, GUI.Style.Fonts[Identifier("SmallFont")], GUI.Alignment.CenterLeft, false).ForceUpperCase = ForceUpperCase.No
+    sortButton = addSmallButton(behaviorRow, 0.27, pendingSort, "Cycle crew sorting", function()
+        pendingSort = cycleOption(pendingSort, { "crew", "lowest", "name", "controlled" })
+        setButtonText(sortButton, pendingSort)
+    end)
 
     local filterRow = GUI.LayoutGroup(GUI.RectTransform(Vector2(1.0, 0.20), root.RectTransform), true, GUI.Anchor.CenterLeft)
     filterRow.Stretch = true
     filterRow.RelativeSpacing = 0.04
-    GUI.TextBlock(GUI.RectTransform(Vector2(0.45, 1.0), filterRow.RectTransform), "Injured only (on/off)", nil, GUI.Style.Fonts[Identifier("SmallFont")], GUI.Alignment.CenterLeft, false).ForceUpperCase = ForceUpperCase.No
-    local injuredInput = GUI.TextBox(GUI.RectTransform(Vector2(0.22, 0.92), filterRow.RectTransform), showInjuredOnly and "on" or "off", nil, GUI.Style.Fonts[Identifier("SmallFont")], GUI.Alignment.Center, false)
-    GUI.TextBlock(GUI.RectTransform(Vector2(0.13, 1.0), filterRow.RectTransform), "Rows", nil, GUI.Style.Fonts[Identifier("SmallFont")], GUI.Alignment.CenterLeft, false).ForceUpperCase = ForceUpperCase.No
-    local rowsInput = GUI.TextBox(GUI.RectTransform(Vector2(0.16, 0.92), filterRow.RectTransform), tostring(maxRows), nil, GUI.Style.Fonts[Identifier("SmallFont")], GUI.Alignment.Center, false)
+    local injuredButton
+    GUI.TextBlock(GUI.RectTransform(Vector2(0.26, 1.0), filterRow.RectTransform), "Injured", nil, GUI.Style.Fonts[Identifier("SmallFont")], GUI.Alignment.CenterLeft, false).ForceUpperCase = ForceUpperCase.No
+    injuredButton = addSmallButton(filterRow, 0.20, pendingShowInjuredOnly and "on" or "off", "Toggle injured-only display", function()
+        pendingShowInjuredOnly = not pendingShowInjuredOnly
+        setButtonText(injuredButton, pendingShowInjuredOnly and "on" or "off")
+    end)
+    GUI.TextBlock(GUI.RectTransform(Vector2(0.15, 1.0), filterRow.RectTransform), "Rows", nil, GUI.Style.Fonts[Identifier("SmallFont")], GUI.Alignment.CenterLeft, false).ForceUpperCase = ForceUpperCase.No
+    local rowsValueButton
+    addSmallButton(filterRow, 0.12, "-", "Show fewer rows", function()
+        pendingMaxRows = math.floor(clamp(pendingMaxRows - 1, MinRows, MaxRows) + 0.5)
+        setButtonText(rowsValueButton, tostring(pendingMaxRows))
+    end)
+    rowsValueButton = addSmallButton(filterRow, 0.14, tostring(pendingMaxRows), "Current maximum visible rows", function()
+        pendingMaxRows = DefaultMaxRows
+        setButtonText(rowsValueButton, tostring(pendingMaxRows))
+    end)
+    addSmallButton(filterRow, 0.12, "+", "Show more rows", function()
+        pendingMaxRows = math.floor(clamp(pendingMaxRows + 1, MinRows, MaxRows) + 0.5)
+        setButtonText(rowsValueButton, tostring(pendingMaxRows))
+    end)
 
-    local hint = GUI.TextBlock(GUI.RectTransform(Vector2(1.0, 0.22), root.RectTransform), "Anchor accepts TL, TR, BL, BR. Modes: compact, normal, detailed. Sort: crew, lowest, name, controlled.", nil, GUI.Style.Fonts[Identifier("SmallFont")], GUI.Alignment.CenterLeft, true)
+    local hint = GUI.TextBlock(GUI.RectTransform(Vector2(1.0, 0.18), root.RectTransform), "Use buttons to cycle options. X/Y still accept precise normalized positions.", nil, GUI.Style.Fonts[Identifier("SmallFont")], GUI.Alignment.CenterLeft, true)
     hint.TextColor = Color.LightGray
     hint.ForceUpperCase = ForceUpperCase.No
 
     settingsBox.Buttons[0].OnClicked = function()
-        displayScale = applySettingsInput(scaleInput, displayScale, MinDisplayScale, MaxDisplayScale, true)
+        displayScale = pendingScale
         positionX = applySettingsInput(xInput, positionX, 0.0, 1.0, false)
         positionY = applySettingsInput(yInput, positionY, 0.0, 1.0, false)
-        local anchorX, anchorY = parseAnchorPreset(anchorInput.Text)
-        if anchorX ~= nil and anchorY ~= nil then
-            positionX = anchorX
-            positionY = anchorY
-        end
-        displayMode = normalizeMode(modeInput.Text, displayMode, { "compact", "normal", "detailed" })
-        sortMode = normalizeMode(sortInput.Text, sortMode, { "crew", "lowest", "name", "controlled" })
-        showInjuredOnly = parseBool(injuredInput.Text, showInjuredOnly)
-        maxRows = math.floor(clamp(tonumber(tostring(rowsInput.Text)) or maxRows, MinRows, MaxRows) + 0.5)
-        panelOpacity = math.floor(clamp(tonumber(tostring(opacityInput.Text)) or panelOpacity, MinPanelOpacity, MaxPanelOpacity) + 0.5)
+        displayMode = pendingMode
+        sortMode = pendingSort
+        showInjuredOnly = pendingShowInjuredOnly
+        maxRows = pendingMaxRows
+        panelOpacity = pendingOpacity
         saveConfig()
         lastSignature = ""
         removePanel()

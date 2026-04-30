@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.2.0 - Clickable Settings QoL
+
+### Added
+
+- Replaced typed mode, sort, injured-only, rows, scale, opacity, and anchor controls with clickable in-game buttons.
+- Added `+` and `-` controls for scale, opacity, and max visible rows.
+- Added cycle buttons for HUD mode and crew sorting.
+- Added a one-click injured-only toggle.
+- Added one-click corner anchors for top-left, top-right, bottom-left, and bottom-right placement.
+
+### Improved
+
+- The `SET` menu now behaves more like a proper in-game overlay instead of a config editor.
+- X/Y text boxes remain available for precise normalized positioning.
+- Bumped the Barotrauma content package mod version to `2.2.0`.
+
 ## 2.1.0 - Crew Health HUD Controls
 
 ### Added

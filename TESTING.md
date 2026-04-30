@@ -13,12 +13,13 @@
 
 ## Feature Checks
 
-- Set `Mode` to `compact`, `normal`, and `detailed`; confirm the HUD layout changes.
-- Set `Sort` to `crew`, `lowest`, `name`, and `controlled`; confirm crew ordering changes.
-- Set `Injured only` to `on`; damage a crew member and confirm healthy crew are hidden.
-- Set `Rows` between `3` and `24`; confirm the list clamps to that range.
-- Set `Anchor` to `TL`, `TR`, `BL`, and `BR`; confirm placement moves to the expected corner.
-- Change `Opacity`; confirm the panel background changes without hiding text.
+- Click the `Mode` button through `compact`, `normal`, and `detailed`; confirm the HUD layout changes after Apply.
+- Click the `Sort` button through `crew`, `lowest`, `name`, and `controlled`; confirm crew ordering changes after Apply.
+- Toggle `Injured` on; damage a crew member and confirm healthy crew are hidden after Apply.
+- Use `Rows` `+` and `-` between `3` and `24`; confirm the list clamps to that range.
+- Click `TL`, `TR`, `BL`, and `BR`; confirm placement moves to the expected corner after Apply.
+- Use `Opacity` `+` and `-`; confirm the panel background changes without hiding text.
+- Use `Scale` `+` and `-`; confirm the HUD grows and shrinks without overlapping the `SET` button.
 
 ## Useful References
 

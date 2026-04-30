@@ -10,6 +10,7 @@ Lightweight crew health HUD for Barotrauma, rebuilt as a Lua-only LuaCs client o
 - Supports compact, normal, and detailed display modes.
 - Can sort crew by original crew order, lowest health, name, or controlled character first.
 - Can show only injured crew when you want a quieter medical alert panel.
+- Uses clickable in-game settings controls for scale, opacity, anchors, display mode, sorting, injured-only filtering, and row count.
 - Saves scale, position, opacity, mode, sorting, filter, and row-count settings locally.
 
 ## Requirements
@@ -32,6 +33,10 @@ Start a round and confirm the console/log contains:
 - `[CrewHealthDisplay] Lua HUD loaded.`
 
 Then confirm the HUD panel, HP bars, and `SET` settings button work.
+
+## Latest Fixes
+
+- Version `2.2.0`: Replaced typed HUD settings with clickable buttons, cycle controls, toggles, and `+`/`-` steppers.
 
 ## Publish Notes
 
