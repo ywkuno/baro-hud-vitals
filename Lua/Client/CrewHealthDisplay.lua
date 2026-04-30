@@ -1,4 +1,5 @@
 local ID = "CrewHealthDisplayLua"
+local ModVersion = "2.1.0"
 
 local PanelWidth = 260
 local Margin = 18
@@ -15,11 +16,14 @@ local DefaultPositionY = 0.0
 local DefaultDisplayMode = "normal"
 local DefaultSortMode = "crew"
 local DefaultShowInjuredOnly = false
+local DefaultPanelOpacity = 174
 local MinDisplayScale = 0.85
 local MaxDisplayScale = 1.75
 local DisplayScaleStep = 0.05
 local MinRows = 3
 local MaxRows = 24
+local MinPanelOpacity = 80
+local MaxPanelOpacity = 230
 local ConfigPath = SaveUtil.DefaultSaveFolder .. "/CrewHealthDisplayLua.json"
 
 local displayScale = DefaultDisplayScale
@@ -29,6 +33,7 @@ local displayMode = DefaultDisplayMode
 local sortMode = DefaultSortMode
 local showInjuredOnly = DefaultShowInjuredOnly
 local maxRows = DefaultMaxRows
+local panelOpacity = DefaultPanelOpacity
 
 local panelRoot = nil
 local settingsBox = nil
@@ -65,6 +70,17 @@ local function parseBool(value, fallback)
     if text == "true" or text == "1" or text == "yes" or text == "on" then return true end
     if text == "false" or text == "0" or text == "no" or text == "off" then return false end
     return fallback
+end
+
+local function parseAnchorPreset(value)
+    local preset = string.lower(tostring(value or ""))
+    preset = string.gsub(preset, "%s+", "")
+    if preset == "" then return nil end
+    if preset == "topleft" or preset == "top-left" or preset == "tl" then return 0.0, 0.0 end
+    if preset == "topright" or preset == "top-right" or preset == "tr" then return 1.0, 0.0 end
+    if preset == "bottomleft" or preset == "bottom-left" or preset == "bl" then return 0.0, 1.0 end
+    if preset == "bottomright" or preset == "bottom-right" or preset == "br" then return 1.0, 1.0 end
+    return nil
 end
 
 local function getFont(scale)
@@ -218,7 +234,8 @@ local function saveConfig()
             DisplayMode = displayMode,
             SortMode = sortMode,
             ShowInjuredOnly = showInjuredOnly,
-            MaxRows = maxRows
+            MaxRows = maxRows,
+            PanelOpacity = panelOpacity
         }
         File.Write(ConfigPath, json.serialize(data))
     end)
@@ -239,6 +256,7 @@ local function loadConfig()
         if data.SortMode ~= nil then sortMode = normalizeMode(data.SortMode, DefaultSortMode, { "crew", "lowest", "name", "controlled" }) end
         if data.ShowInjuredOnly ~= nil then showInjuredOnly = parseBool(data.ShowInjuredOnly, DefaultShowInjuredOnly) end
         if data.MaxRows ~= nil then maxRows = math.floor(clamp(tonumber(data.MaxRows) or DefaultMaxRows, MinRows, MaxRows) + 0.5) end
+        if data.PanelOpacity ~= nil then panelOpacity = math.floor(clamp(tonumber(data.PanelOpacity) or DefaultPanelOpacity, MinPanelOpacity, MaxPanelOpacity) + 0.5) end
     end)
     if not ok then
         print("[CrewHealthDisplay] Failed to load config; using defaults. " .. tostring(err))
@@ -249,6 +267,7 @@ local function loadConfig()
         sortMode = DefaultSortMode
         showInjuredOnly = DefaultShowInjuredOnly
         maxRows = DefaultMaxRows
+        panelOpacity = DefaultPanelOpacity
     end
 end
 
@@ -301,19 +320,19 @@ local function openSettingsBox()
         "Crew Health Display",
         "",
         { "Apply", "Reset", "Close" },
-        Vector2(0.28, 0.36),
-        Point(460, 350))
+        Vector2(0.33, 0.55),
+        Point(520, 520))
 
     if settingsBox == nil or settingsBox.Content == nil then return end
     settingsBox.DrawOnTop = true
     settingsBox.Draggable = true
 
     local root = GUI.LayoutGroup(
-        GUI.RectTransform(Vector2(1.0, 0.78), settingsBox.Content.RectTransform),
+        GUI.RectTransform(Vector2(1.0, 0.86), settingsBox.Content.RectTransform),
         false,
         GUI.Anchor.CenterLeft)
     root.Stretch = true
-    root.RelativeSpacing = 0.08
+    root.RelativeSpacing = 0.045
 
     GUI.TextBlock(GUI.RectTransform(Vector2(1.0, 0.16), root.RectTransform), "Size", nil, GUI.Style.Fonts[Identifier("SubHeadingFont")], GUI.Alignment.CenterLeft, false).ForceUpperCase = ForceUpperCase.No
 
@@ -338,6 +357,14 @@ local function openSettingsBox()
     GUI.TextBlock(GUI.RectTransform(Vector2(0.45, 1.0), yRow.RectTransform), "Y (0 top, 1 bottom)", nil, GUI.Style.Fonts[Identifier("SmallFont")], GUI.Alignment.CenterLeft, false).ForceUpperCase = ForceUpperCase.No
     local yInput = GUI.TextBox(GUI.RectTransform(Vector2(0.32, 0.92), yRow.RectTransform), string.format("%.3f", positionY), nil, GUI.Style.Fonts[Identifier("SmallFont")], GUI.Alignment.Center, false)
 
+    local appearanceRow = GUI.LayoutGroup(GUI.RectTransform(Vector2(1.0, 0.20), root.RectTransform), true, GUI.Anchor.CenterLeft)
+    appearanceRow.Stretch = true
+    appearanceRow.RelativeSpacing = 0.04
+    GUI.TextBlock(GUI.RectTransform(Vector2(0.30, 1.0), appearanceRow.RectTransform), "Anchor", nil, GUI.Style.Fonts[Identifier("SmallFont")], GUI.Alignment.CenterLeft, false).ForceUpperCase = ForceUpperCase.No
+    local anchorInput = GUI.TextBox(GUI.RectTransform(Vector2(0.26, 0.92), appearanceRow.RectTransform), "", nil, GUI.Style.Fonts[Identifier("SmallFont")], GUI.Alignment.Center, false)
+    GUI.TextBlock(GUI.RectTransform(Vector2(0.18, 1.0), appearanceRow.RectTransform), "Opacity", nil, GUI.Style.Fonts[Identifier("SmallFont")], GUI.Alignment.CenterLeft, false).ForceUpperCase = ForceUpperCase.No
+    local opacityInput = GUI.TextBox(GUI.RectTransform(Vector2(0.18, 0.92), appearanceRow.RectTransform), tostring(panelOpacity), nil, GUI.Style.Fonts[Identifier("SmallFont")], GUI.Alignment.Center, false)
+
     local behaviorRow = GUI.LayoutGroup(GUI.RectTransform(Vector2(1.0, 0.20), root.RectTransform), true, GUI.Anchor.CenterLeft)
     behaviorRow.Stretch = true
     behaviorRow.RelativeSpacing = 0.04
@@ -354,7 +381,7 @@ local function openSettingsBox()
     GUI.TextBlock(GUI.RectTransform(Vector2(0.13, 1.0), filterRow.RectTransform), "Rows", nil, GUI.Style.Fonts[Identifier("SmallFont")], GUI.Alignment.CenterLeft, false).ForceUpperCase = ForceUpperCase.No
     local rowsInput = GUI.TextBox(GUI.RectTransform(Vector2(0.16, 0.92), filterRow.RectTransform), tostring(maxRows), nil, GUI.Style.Fonts[Identifier("SmallFont")], GUI.Alignment.Center, false)
 
-    local hint = GUI.TextBlock(GUI.RectTransform(Vector2(1.0, 0.22), root.RectTransform), "Modes: compact, normal, detailed. Sort: crew, lowest, name, controlled.", nil, GUI.Style.Fonts[Identifier("SmallFont")], GUI.Alignment.CenterLeft, true)
+    local hint = GUI.TextBlock(GUI.RectTransform(Vector2(1.0, 0.22), root.RectTransform), "Anchor accepts TL, TR, BL, BR. Modes: compact, normal, detailed. Sort: crew, lowest, name, controlled.", nil, GUI.Style.Fonts[Identifier("SmallFont")], GUI.Alignment.CenterLeft, true)
     hint.TextColor = Color.LightGray
     hint.ForceUpperCase = ForceUpperCase.No
 
@@ -362,10 +389,16 @@ local function openSettingsBox()
         displayScale = applySettingsInput(scaleInput, displayScale, MinDisplayScale, MaxDisplayScale, true)
         positionX = applySettingsInput(xInput, positionX, 0.0, 1.0, false)
         positionY = applySettingsInput(yInput, positionY, 0.0, 1.0, false)
+        local anchorX, anchorY = parseAnchorPreset(anchorInput.Text)
+        if anchorX ~= nil and anchorY ~= nil then
+            positionX = anchorX
+            positionY = anchorY
+        end
         displayMode = normalizeMode(modeInput.Text, displayMode, { "compact", "normal", "detailed" })
         sortMode = normalizeMode(sortInput.Text, sortMode, { "crew", "lowest", "name", "controlled" })
         showInjuredOnly = parseBool(injuredInput.Text, showInjuredOnly)
         maxRows = math.floor(clamp(tonumber(tostring(rowsInput.Text)) or maxRows, MinRows, MaxRows) + 0.5)
+        panelOpacity = math.floor(clamp(tonumber(tostring(opacityInput.Text)) or panelOpacity, MinPanelOpacity, MaxPanelOpacity) + 0.5)
         saveConfig()
         lastSignature = ""
         removePanel()
@@ -381,6 +414,7 @@ local function openSettingsBox()
         sortMode = DefaultSortMode
         showInjuredOnly = DefaultShowInjuredOnly
         maxRows = DefaultMaxRows
+        panelOpacity = DefaultPanelOpacity
         saveConfig()
         lastSignature = ""
         removePanel()
@@ -405,6 +439,7 @@ local function buildSignature(characters)
         sortMode,
         tostring(showInjuredOnly),
         tostring(maxRows),
+        tostring(panelOpacity),
         tostring(#characters)
     }
 
@@ -437,7 +472,7 @@ local function rebuildPanel(characters)
 
     panelRoot = GUI.Frame(GUI.RectTransform(Point(panelWidth, panelHeight), GUI.Canvas.Instance, GUI.Anchor.TopLeft), nil)
     panelRoot.RectTransform.AbsoluteOffset = panelPos
-    panelRoot.Color = Color(0, 0, 0, 174)
+    panelRoot.Color = Color(0, 0, 0, panelOpacity)
     panelRoot.CanBeFocused = false
 
     local title = "Crew Health"
@@ -574,3 +609,4 @@ Hook.Add("roundEnd", ID .. ".RoundEnd", function()
 end)
 
 print("[CrewHealthDisplay] Lua script initialized.")
+print("[CrewHealthDisplay] Version " .. ModVersion .. ".")
