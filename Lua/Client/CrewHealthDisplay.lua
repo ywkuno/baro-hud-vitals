@@ -6,18 +6,29 @@ local Padding = 10
 local HeaderHeight = 20
 local RowHeight = 24
 local BarHeight = 7
-local MaxRows = 18
+local CompactRowHeight = 18
+local DetailedRowHeight = 32
+local DefaultMaxRows = 18
 local DefaultDisplayScale = 1.25
 local DefaultPositionX = 1.0
 local DefaultPositionY = 0.0
+local DefaultDisplayMode = "normal"
+local DefaultSortMode = "crew"
+local DefaultShowInjuredOnly = false
 local MinDisplayScale = 0.85
 local MaxDisplayScale = 1.75
 local DisplayScaleStep = 0.05
+local MinRows = 3
+local MaxRows = 24
 local ConfigPath = SaveUtil.DefaultSaveFolder .. "/CrewHealthDisplayLua.json"
 
 local displayScale = DefaultDisplayScale
 local positionX = DefaultPositionX
 local positionY = DefaultPositionY
+local displayMode = DefaultDisplayMode
+local sortMode = DefaultSortMode
+local showInjuredOnly = DefaultShowInjuredOnly
+local maxRows = DefaultMaxRows
 
 local panelRoot = nil
 local settingsBox = nil
@@ -38,6 +49,22 @@ end
 local function clampAndSnapScale(value)
     local clamped = clamp(value, MinDisplayScale, MaxDisplayScale)
     return math.floor((clamped / DisplayScaleStep) + 0.5) * DisplayScaleStep
+end
+
+local function normalizeMode(value, fallback, allowed)
+    local mode = string.lower(tostring(value or fallback))
+    for _, allowedMode in ipairs(allowed) do
+        if mode == allowedMode then return mode end
+    end
+    return fallback
+end
+
+local function parseBool(value, fallback)
+    if type(value) == "boolean" then return value end
+    local text = string.lower(tostring(value or ""))
+    if text == "true" or text == "1" or text == "yes" or text == "on" then return true end
+    if text == "false" or text == "0" or text == "no" or text == "off" then return false end
+    return fallback
 end
 
 local function getFont(scale)
@@ -84,15 +111,24 @@ local function shouldDrawCharacter(character)
     return true
 end
 
-local function getDrawableCharacters()
-    local result = {}
-    for character in Character.CharacterList do
-        if shouldDrawCharacter(character) then
-            table.insert(result, character)
-            if #result >= MaxRows then break end
-        end
-    end
-    return result
+local function getHealthSnapshot(character)
+    local maxHealth = math.max(character.MaxHealth, 1.0)
+    local rawHealth = character.Health or 0.0
+    local health = clamp(rawHealth, 0.0, maxHealth)
+    local healthRatio = clamp(health / maxHealth, 0.0, 1.0)
+    local minVitality = math.min(character.CharacterHealth.MinVitality, -1.0)
+    local downedRatio = clamp((rawHealth - minVitality) / -minVitality, 0.0, 1.0)
+    local isDowned = (not character.IsDead) and rawHealth <= 0.0
+    local isInjured = character.IsDead or isDowned or healthRatio < 0.995
+    return {
+        MaxHealth = maxHealth,
+        RawHealth = rawHealth,
+        Health = health,
+        HealthRatio = healthRatio,
+        DownedRatio = downedRatio,
+        IsDowned = isDowned,
+        IsInjured = isInjured
+    }
 end
 
 local function getCharacterName(character)
@@ -104,6 +140,53 @@ local function getCharacterName(character)
         name = tostring(character.Name or "")
     end
     return name
+end
+
+local function getDrawableCharacters()
+    local candidates = {}
+    local order = 0
+    for character in Character.CharacterList do
+        if shouldDrawCharacter(character) then
+            local snapshot = getHealthSnapshot(character)
+            if not showInjuredOnly or snapshot.IsInjured then
+                order = order + 1
+                table.insert(candidates, {
+                    Character = character,
+                    Snapshot = snapshot,
+                    Order = order
+                })
+            end
+        end
+    end
+
+    if sortMode == "lowest" then
+        table.sort(candidates, function(a, b)
+            if a.Character.IsDead ~= b.Character.IsDead then return a.Character.IsDead end
+            if a.Snapshot.IsDowned ~= b.Snapshot.IsDowned then return a.Snapshot.IsDowned end
+            if a.Snapshot.HealthRatio ~= b.Snapshot.HealthRatio then return a.Snapshot.HealthRatio < b.Snapshot.HealthRatio end
+            return a.Order < b.Order
+        end)
+    elseif sortMode == "name" then
+        table.sort(candidates, function(a, b)
+            local left = string.lower(getCharacterName(a.Character))
+            local right = string.lower(getCharacterName(b.Character))
+            if left ~= right then return left < right end
+            return a.Order < b.Order
+        end)
+    elseif sortMode == "controlled" then
+        table.sort(candidates, function(a, b)
+            if a.Character == Character.Controlled then return true end
+            if b.Character == Character.Controlled then return false end
+            return a.Order < b.Order
+        end)
+    end
+
+    local result = {}
+    for _, entry in ipairs(candidates) do
+        table.insert(result, entry.Character)
+        if #result >= maxRows then break end
+    end
+    return result
 end
 
 local function getPanelPosition(panelWidth, panelHeight, margin)
@@ -131,7 +214,11 @@ local function saveConfig()
         local data = {
             DisplayScale = displayScale,
             PositionX = positionX,
-            PositionY = positionY
+            PositionY = positionY,
+            DisplayMode = displayMode,
+            SortMode = sortMode,
+            ShowInjuredOnly = showInjuredOnly,
+            MaxRows = maxRows
         }
         File.Write(ConfigPath, json.serialize(data))
     end)
@@ -148,12 +235,20 @@ local function loadConfig()
         if data.DisplayScale ~= nil then displayScale = clampAndSnapScale(tonumber(data.DisplayScale) or DefaultDisplayScale) end
         if data.PositionX ~= nil then positionX = clamp(tonumber(data.PositionX) or DefaultPositionX, 0.0, 1.0) end
         if data.PositionY ~= nil then positionY = clamp(tonumber(data.PositionY) or DefaultPositionY, 0.0, 1.0) end
+        if data.DisplayMode ~= nil then displayMode = normalizeMode(data.DisplayMode, DefaultDisplayMode, { "compact", "normal", "detailed" }) end
+        if data.SortMode ~= nil then sortMode = normalizeMode(data.SortMode, DefaultSortMode, { "crew", "lowest", "name", "controlled" }) end
+        if data.ShowInjuredOnly ~= nil then showInjuredOnly = parseBool(data.ShowInjuredOnly, DefaultShowInjuredOnly) end
+        if data.MaxRows ~= nil then maxRows = math.floor(clamp(tonumber(data.MaxRows) or DefaultMaxRows, MinRows, MaxRows) + 0.5) end
     end)
     if not ok then
         print("[CrewHealthDisplay] Failed to load config; using defaults. " .. tostring(err))
         displayScale = DefaultDisplayScale
         positionX = DefaultPositionX
         positionY = DefaultPositionY
+        displayMode = DefaultDisplayMode
+        sortMode = DefaultSortMode
+        showInjuredOnly = DefaultShowInjuredOnly
+        maxRows = DefaultMaxRows
     end
 end
 
@@ -243,7 +338,23 @@ local function openSettingsBox()
     GUI.TextBlock(GUI.RectTransform(Vector2(0.45, 1.0), yRow.RectTransform), "Y (0 top, 1 bottom)", nil, GUI.Style.Fonts[Identifier("SmallFont")], GUI.Alignment.CenterLeft, false).ForceUpperCase = ForceUpperCase.No
     local yInput = GUI.TextBox(GUI.RectTransform(Vector2(0.32, 0.92), yRow.RectTransform), string.format("%.3f", positionY), nil, GUI.Style.Fonts[Identifier("SmallFont")], GUI.Alignment.Center, false)
 
-    local hint = GUI.TextBlock(GUI.RectTransform(Vector2(1.0, 0.22), root.RectTransform), "Type values, then press Apply. X/Y are normalized screen anchors.", nil, GUI.Style.Fonts[Identifier("SmallFont")], GUI.Alignment.CenterLeft, true)
+    local behaviorRow = GUI.LayoutGroup(GUI.RectTransform(Vector2(1.0, 0.20), root.RectTransform), true, GUI.Anchor.CenterLeft)
+    behaviorRow.Stretch = true
+    behaviorRow.RelativeSpacing = 0.04
+    GUI.TextBlock(GUI.RectTransform(Vector2(0.22, 1.0), behaviorRow.RectTransform), "Mode", nil, GUI.Style.Fonts[Identifier("SmallFont")], GUI.Alignment.CenterLeft, false).ForceUpperCase = ForceUpperCase.No
+    local modeInput = GUI.TextBox(GUI.RectTransform(Vector2(0.23, 0.92), behaviorRow.RectTransform), displayMode, nil, GUI.Style.Fonts[Identifier("SmallFont")], GUI.Alignment.Center, false)
+    GUI.TextBlock(GUI.RectTransform(Vector2(0.18, 1.0), behaviorRow.RectTransform), "Sort", nil, GUI.Style.Fonts[Identifier("SmallFont")], GUI.Alignment.CenterLeft, false).ForceUpperCase = ForceUpperCase.No
+    local sortInput = GUI.TextBox(GUI.RectTransform(Vector2(0.27, 0.92), behaviorRow.RectTransform), sortMode, nil, GUI.Style.Fonts[Identifier("SmallFont")], GUI.Alignment.Center, false)
+
+    local filterRow = GUI.LayoutGroup(GUI.RectTransform(Vector2(1.0, 0.20), root.RectTransform), true, GUI.Anchor.CenterLeft)
+    filterRow.Stretch = true
+    filterRow.RelativeSpacing = 0.04
+    GUI.TextBlock(GUI.RectTransform(Vector2(0.45, 1.0), filterRow.RectTransform), "Injured only (on/off)", nil, GUI.Style.Fonts[Identifier("SmallFont")], GUI.Alignment.CenterLeft, false).ForceUpperCase = ForceUpperCase.No
+    local injuredInput = GUI.TextBox(GUI.RectTransform(Vector2(0.22, 0.92), filterRow.RectTransform), showInjuredOnly and "on" or "off", nil, GUI.Style.Fonts[Identifier("SmallFont")], GUI.Alignment.Center, false)
+    GUI.TextBlock(GUI.RectTransform(Vector2(0.13, 1.0), filterRow.RectTransform), "Rows", nil, GUI.Style.Fonts[Identifier("SmallFont")], GUI.Alignment.CenterLeft, false).ForceUpperCase = ForceUpperCase.No
+    local rowsInput = GUI.TextBox(GUI.RectTransform(Vector2(0.16, 0.92), filterRow.RectTransform), tostring(maxRows), nil, GUI.Style.Fonts[Identifier("SmallFont")], GUI.Alignment.Center, false)
+
+    local hint = GUI.TextBlock(GUI.RectTransform(Vector2(1.0, 0.22), root.RectTransform), "Modes: compact, normal, detailed. Sort: crew, lowest, name, controlled.", nil, GUI.Style.Fonts[Identifier("SmallFont")], GUI.Alignment.CenterLeft, true)
     hint.TextColor = Color.LightGray
     hint.ForceUpperCase = ForceUpperCase.No
 
@@ -251,6 +362,10 @@ local function openSettingsBox()
         displayScale = applySettingsInput(scaleInput, displayScale, MinDisplayScale, MaxDisplayScale, true)
         positionX = applySettingsInput(xInput, positionX, 0.0, 1.0, false)
         positionY = applySettingsInput(yInput, positionY, 0.0, 1.0, false)
+        displayMode = normalizeMode(modeInput.Text, displayMode, { "compact", "normal", "detailed" })
+        sortMode = normalizeMode(sortInput.Text, sortMode, { "crew", "lowest", "name", "controlled" })
+        showInjuredOnly = parseBool(injuredInput.Text, showInjuredOnly)
+        maxRows = math.floor(clamp(tonumber(tostring(rowsInput.Text)) or maxRows, MinRows, MaxRows) + 0.5)
         saveConfig()
         lastSignature = ""
         removePanel()
@@ -262,6 +377,10 @@ local function openSettingsBox()
         displayScale = DefaultDisplayScale
         positionX = DefaultPositionX
         positionY = DefaultPositionY
+        displayMode = DefaultDisplayMode
+        sortMode = DefaultSortMode
+        showInjuredOnly = DefaultShowInjuredOnly
+        maxRows = DefaultMaxRows
         saveConfig()
         lastSignature = ""
         removePanel()
@@ -282,6 +401,10 @@ local function buildSignature(characters)
         string.format("%.2f", displayScale),
         string.format("%.3f", positionX),
         string.format("%.3f", positionY),
+        displayMode,
+        sortMode,
+        tostring(showInjuredOnly),
+        tostring(maxRows),
         tostring(#characters)
     }
 
@@ -289,6 +412,7 @@ local function buildSignature(characters)
         local rawHealth = character.Health or 0.0
         table.insert(parts, getCharacterName(character))
         table.insert(parts, tostring(math.floor(rawHealth + 0.5)))
+        table.insert(parts, tostring(math.floor((character.MaxHealth or 0.0) + 0.5)))
         table.insert(parts, tostring(character.IsDead))
     end
 
@@ -299,11 +423,11 @@ local function rebuildPanel(characters)
     removePanel()
 
     local scale = displayScale
-    local panelWidth = scaleInt(PanelWidth, scale)
+    local panelWidth = scaleInt(PanelWidth + (displayMode == "detailed" and 48 or displayMode == "compact" and -34 or 0), scale)
     local margin = scaleInt(Margin, scale)
     local padding = scaleInt(Padding, scale)
     local headerHeight = scaleInt(HeaderHeight, scale)
-    local rowHeight = scaleInt(RowHeight, scale)
+    local rowHeight = scaleInt(displayMode == "compact" and CompactRowHeight or displayMode == "detailed" and DetailedRowHeight or RowHeight, scale)
     local barHeight = math.max(4, scaleInt(BarHeight, scale))
     local settingsButtonWidth = scaleInt(38, scale)
     local settingsButtonHeight = scaleInt(17, scale)
@@ -316,7 +440,9 @@ local function rebuildPanel(characters)
     panelRoot.Color = Color(0, 0, 0, 174)
     panelRoot.CanBeFocused = false
 
-    addText(panelRoot, Rectangle(padding, padding - scale, panelWidth - padding * 2, headerHeight), "Crew Health", Color.White, scale, GUI.Alignment.CenterLeft)
+    local title = "Crew Health"
+    if showInjuredOnly then title = title .. " - Injured" end
+    addText(panelRoot, Rectangle(padding, padding - scale, panelWidth - padding * 2 - settingsButtonWidth - scaleInt(8, scale), headerHeight), title, Color.White, scale, GUI.Alignment.CenterLeft)
 
     local settingsButton = GUI.Button(
         GUI.RectTransform(Point(settingsButtonWidth, settingsButtonHeight), panelRoot.RectTransform, GUI.Anchor.TopLeft),
@@ -341,13 +467,12 @@ local function rebuildPanel(characters)
     for index, target in ipairs(characters) do
         local y = padding + headerHeight + (index - 1) * rowHeight
         local rowWidth = panelWidth - padding * 2
-        local maxHealth = math.max(target.MaxHealth, 1.0)
-        local rawHealth = target.Health or 0.0
-        local health = clamp(rawHealth, 0.0, maxHealth)
-        local healthRatio = clamp(health / maxHealth, 0.0, 1.0)
-        local minVitality = math.min(target.CharacterHealth.MinVitality, -1.0)
-        local downedRatio = clamp((rawHealth - minVitality) / -minVitality, 0.0, 1.0)
-        local isDowned = (not target.IsDead) and rawHealth <= 0.0
+        local snapshot = getHealthSnapshot(target)
+        local maxHealth = snapshot.MaxHealth
+        local health = snapshot.Health
+        local healthRatio = snapshot.HealthRatio
+        local downedRatio = snapshot.DownedRatio
+        local isDowned = snapshot.IsDowned
 
         if target.IsDead then
             addRect(panelRoot, Rectangle(padding - scaleInt(4, scale), y - 1, rowWidth + scaleInt(8, scale), rowHeight - 1), Color(95, 10, 10, 209))
@@ -355,23 +480,27 @@ local function rebuildPanel(characters)
             addRect(panelRoot, Rectangle(padding - scaleInt(4, scale), y - 1, rowWidth + scaleInt(8, scale), rowHeight - 1), Color(80, 24, 18, 140))
         end
 
-        local name = truncateToWidth(getCharacterName(target), rowWidth - scaleInt(92, scale), scale)
-        local textColor = target == Character.Controlled and Color.Cyan or Color.White
-        if isDowned then textColor = Color(255, 155, 155) end
-        if target.IsDead then textColor = Color.White end
-        addText(panelRoot, Rectangle(padding, y, rowWidth - scaleInt(92, scale), rowHeight), name, textColor, scale, GUI.Alignment.TopLeft)
-
-        local healthColor = getHealthColor(healthRatio, target.IsDead)
         local healthText
         if target.IsDead then
             healthText = "DEAD"
         elseif isDowned then
             healthText = "DOWN " .. tostring(math.ceil(downedRatio * 100.0)) .. "%"
+        elseif displayMode == "compact" then
+            healthText = tostring(math.ceil(health))
         else
             healthText = tostring(math.ceil(health)) .. "/" .. tostring(math.ceil(maxHealth))
         end
 
         local healthTextSize = measureText(healthText, scale)
+        local healthLabelWidth = math.floor(healthTextSize.X + 0.5) + scaleInt(8, scale)
+        local nameWidth = rowWidth - healthLabelWidth - scaleInt(8, scale)
+        local name = truncateToWidth(getCharacterName(target), nameWidth, scale)
+        local textColor = target == Character.Controlled and Color.Cyan or Color.White
+        if isDowned then textColor = Color(255, 155, 155) end
+        if target.IsDead then textColor = Color.White end
+        addText(panelRoot, Rectangle(padding, y, nameWidth, rowHeight), name, textColor, scale, GUI.Alignment.TopLeft)
+
+        local healthColor = getHealthColor(healthRatio, target.IsDead)
         local healthX = padding + rowWidth - math.floor(healthTextSize.X + 0.5)
         if target.IsDead then
             addRect(panelRoot, Rectangle(healthX - scaleInt(4, scale), y, math.floor(healthTextSize.X + 0.5) + scaleInt(8, scale), scaleInt(16, scale)), Color(190, 20, 20))
@@ -384,6 +513,13 @@ local function rebuildPanel(characters)
         local fillWidth = math.floor((rowWidth - 2) * fillRatio)
         if fillWidth > 0 then
             addRect(panelRoot, Rectangle(padding + 1, barY + 1, fillWidth, barHeight - 2), isDowned and Color(230, 45, 45, 230) or healthColor)
+        end
+
+        if displayMode == "detailed" then
+            local detailText = sortMode .. " sort"
+            if target == Character.Controlled then detailText = detailText .. " - controlled" end
+            if snapshot.IsInjured and not target.IsDead and not isDowned then detailText = detailText .. " - injured" end
+            addText(panelRoot, Rectangle(padding, y + scaleInt(20, scale), rowWidth, scaleInt(12, scale)), detailText, Color.LightGray, math.max(0.85, scale * 0.86), GUI.Alignment.TopLeft)
         end
     end
 
