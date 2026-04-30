@@ -10,18 +10,22 @@
 6. Confirm the log contains `[CrewHealthDisplay] Lua script initialized.`
 7. Confirm the log contains `[CrewHealthDisplay] Lua HUD loaded.`
 8. Confirm the HUD panel appears, HP bars update, and the `SET` button opens settings.
-9. Confirm the console does not repeat `[CrewHealthDisplay] HUD update failed` or `[CrewHealthDisplay] HUD update disabled after error`.
-10. If no `[CrewHealthDisplay]` log appears, confirm `Lua/Autorun/init.lua` is listed in `filelist.xml` and LuaCsForBarotrauma is enabled.
+9. Confirm crew markers appear near crew members when `Markers` is set to `Crew`.
+10. Confirm the console does not repeat `[CrewHealthDisplay] HUD update failed` or `[CrewHealthDisplay] HUD update disabled after error`.
+11. If no `[CrewHealthDisplay]` log appears, confirm `Lua/Autorun/init.lua` is listed in `filelist.xml` and LuaCsForBarotrauma is enabled.
 
 ## Feature Checks
 
-- Click the `Mode` button through `compact`, `normal`, and `detailed`; confirm the HUD layout changes after Apply.
-- Click the `Sort` button through `crew`, `lowest`, `name`, and `controlled`; confirm crew ordering changes after Apply.
-- Toggle `Injured` on; damage a crew member and confirm healthy crew are hidden after Apply.
+- Click the `Mode` buttons through `Compact`, `Normal`, and `Detail`; confirm the HUD layout changes immediately.
+- Click the `Sort` buttons through `Crew`, `Lowest`, `Name`, and `You`; confirm crew ordering changes immediately.
+- Toggle `Injured` on; damage a crew member and confirm healthy crew are hidden immediately.
 - Use `Rows` `+` and `-` between `3` and `24`; confirm the list clamps to that range.
-- Click `TL`, `TR`, `BL`, and `BR`; confirm placement moves to the expected corner after Apply.
+- Click `Top Left`, `Top Right`, `Bot Left`, and `Bot Right`; confirm placement moves to the expected corner immediately.
 - Use `Opacity` `+` and `-`; confirm the panel background changes without hiding text.
 - Use `Scale` `+` and `-`; confirm the HUD grows and shrinks without overlapping the `SET` button.
+- Click `Markers` through `Off`, `Players`, and `Crew`; confirm markers hide/show immediately.
+- Click `Marker Labels` through `Off` and `Name`; confirm marker labels hide/show immediately.
+- Toggle `Nearby`; confirm nearby crew markers hide/show according to the setting.
 
 ## Useful References
 

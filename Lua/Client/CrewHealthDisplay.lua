@@ -1,5 +1,5 @@
 local ID = "CrewHealthDisplayLua"
-local ModVersion = "1.0.0"
+local ModVersion = "1.1.0"
 
 local PanelWidth = 286
 local Margin = 18
@@ -17,6 +17,9 @@ local DefaultDisplayMode = "normal"
 local DefaultSortMode = "crew"
 local DefaultHealthTextMode = "auto"
 local DefaultShowInjuredOnly = false
+local DefaultMarkerMode = "crew"
+local DefaultMarkerLabels = "name"
+local DefaultHideNearbyMarkers = false
 local DefaultPanelOpacity = 190
 local MinDisplayScale = 0.85
 local MaxDisplayScale = 1.75
@@ -25,6 +28,11 @@ local MinRows = 3
 local MaxRows = 24
 local MinPanelOpacity = 80
 local MaxPanelOpacity = 230
+local MarkerEdgeMargin = 26
+local MarkerNearDistance = 150.0
+local MarkerBaseWidth = 118
+local MarkerBaseHeight = 34
+local MarkerIconSize = 22
 local ConfigDirPath = nil
 local ConfigPath = nil
 
@@ -48,11 +56,17 @@ local displayMode = DefaultDisplayMode
 local sortMode = DefaultSortMode
 local healthTextMode = DefaultHealthTextMode
 local showInjuredOnly = DefaultShowInjuredOnly
+local markerMode = DefaultMarkerMode
+local markerLabels = DefaultMarkerLabels
+local hideNearbyMarkers = DefaultHideNearbyMarkers
 local maxRows = DefaultMaxRows
 local panelOpacity = DefaultPanelOpacity
 
 local hudRoot = nil
 local panelRoot = nil
+local markerWidgets = {}
+local markerSprite = nil
+local markerSpriteChecked = false
 local settingsBox = nil
 local rebuildTimer = 0.0
 local lastSignature = ""
@@ -221,6 +235,72 @@ local function shouldDrawCharacter(character)
     return true
 end
 
+local function isPlayerCharacter(character)
+    if character == nil then return false end
+    local ok, value = pcall(function() return character.IsPlayer end)
+    return ok and value == true
+end
+
+local function getCharacterWorldPosition(character)
+    local attempts = {
+        function() return character.WorldPosition end,
+        function() return character.SimPosition end,
+        function() return character.Position end
+    }
+
+    for _, getter in ipairs(attempts) do
+        local ok, value = pcall(getter)
+        if ok and value ~= nil and value.X ~= nil and value.Y ~= nil then
+            return value
+        end
+    end
+
+    return nil
+end
+
+local function getCurrentCamera()
+    local attempts = {
+        function() return GameMain.GameScreen and GameMain.GameScreen.Cam or nil end,
+        function() return Game and Game.GameScreen and Game.GameScreen.Cam or nil end
+    }
+
+    for _, getter in ipairs(attempts) do
+        local ok, camera = pcall(getter)
+        if ok and camera ~= nil then return camera end
+    end
+
+    return nil
+end
+
+local function worldToScreen(position)
+    local camera = getCurrentCamera()
+    if camera == nil or position == nil then return nil end
+
+    local attempts = {
+        function() return camera.WorldToScreen(position) end,
+        function() return camera.WorldToScreen(Vector2(position.X, position.Y)) end,
+        function() return camera.WorldToScreen(position.X, position.Y) end,
+        function() return camera.TransformWorldToScreen(position) end,
+        function() return camera.TransformWorldToScreen(Vector2(position.X, position.Y)) end
+    }
+
+    for _, getter in ipairs(attempts) do
+        local ok, screenPosition = pcall(getter)
+        if ok and screenPosition ~= nil and screenPosition.X ~= nil and screenPosition.Y ~= nil then
+            return screenPosition
+        end
+    end
+
+    return nil
+end
+
+local function getDistanceSquared(left, right)
+    if left == nil or right == nil then return nil end
+    local dx = (left.X or 0.0) - (right.X or 0.0)
+    local dy = (left.Y or 0.0) - (right.Y or 0.0)
+    return dx * dx + dy * dy
+end
+
 local function getHealthSnapshot(character)
     local maxHealth = math.max(character.MaxHealth, 1.0)
     local rawHealth = character.Health or 0.0
@@ -300,6 +380,30 @@ local function getDrawableCharacters()
     return result
 end
 
+local function getMarkerCharacters()
+    if markerMode == "off" then return {} end
+
+    local result = {}
+    local controlled = getControlledCharacter()
+    local controlledPosition = getCharacterWorldPosition(controlled)
+    local nearDistanceSquared = MarkerNearDistance * MarkerNearDistance
+
+    for _, character in ipairs(collectCharacters()) do
+        if shouldDrawCharacter(character) and character ~= controlled then
+            local include = markerMode == "crew" or (markerMode == "players" and isPlayerCharacter(character))
+            if include then
+                local position = getCharacterWorldPosition(character)
+                local distanceSquared = getDistanceSquared(position, controlledPosition)
+                if not hideNearbyMarkers or distanceSquared == nil or distanceSquared > nearDistanceSquared then
+                    table.insert(result, character)
+                end
+            end
+        end
+    end
+
+    return result
+end
+
 local function getPanelPosition(panelWidth, panelHeight, margin)
     local screenWidth, screenHeight = getScreenSize()
     screenWidth = math.max(1, screenWidth)
@@ -313,6 +417,16 @@ local function getPanelPosition(panelWidth, panelHeight, margin)
     return Point(clamp(x, minX, maxX), clamp(y, minY, maxY))
 end
 
+local function ensureHudRoot()
+    if hudRoot == nil then
+        hudRoot = GUI.Frame(GUI.RectTransform(Vector2(1, 1)), nil)
+        hudRoot.Color = Color(0, 0, 0, 0)
+        hudRoot.CanBeFocused = false
+    end
+
+    return hudRoot
+end
+
 local function removePanel()
     if hudRoot ~= nil then
         GUI.RemoveFromUpdateList(hudRoot, true)
@@ -324,6 +438,8 @@ local function removePanel()
         panelRoot.RectTransform.Parent = nil
         panelRoot = nil
     end
+
+    markerWidgets = {}
 end
 
 local function addPanelToGuiUpdateList()
@@ -354,6 +470,9 @@ local function saveConfig()
             SortMode = sortMode,
             HealthTextMode = healthTextMode,
             ShowInjuredOnly = showInjuredOnly,
+            MarkerMode = markerMode,
+            MarkerLabels = markerLabels,
+            HideNearbyMarkers = hideNearbyMarkers,
             MaxRows = maxRows,
             PanelOpacity = panelOpacity
         }
@@ -381,6 +500,9 @@ local function loadConfig()
         if data.SortMode ~= nil then sortMode = normalizeMode(data.SortMode, DefaultSortMode, { "crew", "lowest", "name", "controlled" }) end
         if data.HealthTextMode ~= nil then healthTextMode = normalizeMode(data.HealthTextMode, DefaultHealthTextMode, { "auto", "value", "percent" }) end
         if data.ShowInjuredOnly ~= nil then showInjuredOnly = parseBool(data.ShowInjuredOnly, DefaultShowInjuredOnly) end
+        if data.MarkerMode ~= nil then markerMode = normalizeMode(data.MarkerMode, DefaultMarkerMode, { "off", "players", "crew" }) end
+        if data.MarkerLabels ~= nil then markerLabels = normalizeMode(data.MarkerLabels, DefaultMarkerLabels, { "off", "name" }) end
+        if data.HideNearbyMarkers ~= nil then hideNearbyMarkers = parseBool(data.HideNearbyMarkers, DefaultHideNearbyMarkers) end
         if data.MaxRows ~= nil then maxRows = math.floor(clamp(tonumber(data.MaxRows) or DefaultMaxRows, MinRows, MaxRows) + 0.5) end
         if data.PanelOpacity ~= nil then panelOpacity = math.floor(clamp(tonumber(data.PanelOpacity) or DefaultPanelOpacity, MinPanelOpacity, MaxPanelOpacity) + 0.5) end
     end)
@@ -393,6 +515,9 @@ local function loadConfig()
         sortMode = DefaultSortMode
         healthTextMode = DefaultHealthTextMode
         showInjuredOnly = DefaultShowInjuredOnly
+        markerMode = DefaultMarkerMode
+        markerLabels = DefaultMarkerLabels
+        hideNearbyMarkers = DefaultHideNearbyMarkers
         maxRows = DefaultMaxRows
         panelOpacity = DefaultPanelOpacity
     end
@@ -428,6 +553,140 @@ local function addRect(parent, rect, color)
     return frame
 end
 
+local function getMarkerSprite()
+    if markerSpriteChecked then return markerSprite end
+    markerSpriteChecked = true
+
+    local ok, sprite = pcall(function()
+        return GUI.Style.CursorSprite[GUI.CursorState.Default]
+    end)
+
+    if ok and sprite ~= nil then
+        markerSprite = sprite
+    end
+
+    return markerSprite
+end
+
+local function setWidgetVisible(widget, visible)
+    if widget == nil or widget.Root == nil then return end
+    pcall(function() widget.Root.Visible = visible end)
+end
+
+local function createMarkerWidget(index)
+    local root = GUI.Frame(GUI.RectTransform(Point(MarkerBaseWidth, MarkerBaseHeight), ensureHudRoot().RectTransform, GUI.Anchor.TopLeft), nil)
+    root.Color = Color(0, 0, 0, 0)
+    root.CanBeFocused = false
+
+    local sprite = getMarkerSprite()
+    local icon = nil
+    local iconIsSprite = false
+    if sprite ~= nil then
+        local ok, image = pcall(function()
+            return GUI.Image(GUI.RectTransform(Point(MarkerIconSize, MarkerIconSize), root.RectTransform, GUI.Anchor.TopLeft), sprite, true)
+        end)
+        if ok and image ~= nil then
+            icon = image
+            iconIsSprite = true
+            icon.RectTransform.AbsoluteOffset = Point(0, 4)
+            pcall(function() icon.Scale = 0.75 end)
+        end
+    end
+
+    if icon == nil then
+        icon = GUI.TextBlock(
+            GUI.RectTransform(Point(MarkerIconSize, MarkerIconSize), root.RectTransform, GUI.Anchor.TopLeft),
+            ">",
+            nil,
+            getFont(1.0),
+            GUI.Alignment.Center,
+            false)
+        icon.RectTransform.AbsoluteOffset = Point(0, 4)
+        setForceUpperCaseNo(icon)
+    end
+
+    local label = GUI.TextBlock(
+        GUI.RectTransform(Point(MarkerBaseWidth - MarkerIconSize - 4, 18), root.RectTransform, GUI.Anchor.TopLeft),
+        "",
+        nil,
+        getFont(0.95),
+        GUI.Alignment.CenterLeft,
+        false)
+    label.RectTransform.AbsoluteOffset = Point(MarkerIconSize + 4, 4)
+    pcall(function() label.OutlineColor = Color(0, 0, 0, 210) end)
+    setForceUpperCaseNo(label)
+
+    local healthLine = GUI.Frame(GUI.RectTransform(Point(MarkerBaseWidth - MarkerIconSize - 8, 4), root.RectTransform, GUI.Anchor.TopLeft), nil)
+    healthLine.RectTransform.AbsoluteOffset = Point(MarkerIconSize + 4, 24)
+    healthLine.Color = Color(64, 224, 208, 220)
+    healthLine.CanBeFocused = false
+
+    local widget = {
+        Root = root,
+        Icon = icon,
+        IconIsSprite = iconIsSprite,
+        Label = label,
+        HealthLine = healthLine
+    }
+    markerWidgets[index] = widget
+    return widget
+end
+
+local function updateMarkers(characters)
+    local screenWidth, screenHeight = getScreenSize()
+    local width = markerLabels == "off" and MarkerIconSize or MarkerBaseWidth
+    local height = MarkerBaseHeight
+    local margin = MarkerEdgeMargin
+
+    if markerMode == "off" or characters == nil or #characters <= 0 then
+        for _, widget in ipairs(markerWidgets) do
+            setWidgetVisible(widget, false)
+        end
+        return
+    end
+
+    ensureHudRoot()
+
+    for index, character in ipairs(characters) do
+        local widget = markerWidgets[index] or createMarkerWidget(index)
+        local worldPosition = getCharacterWorldPosition(character)
+        local screenPosition = worldToScreen(worldPosition)
+        if screenPosition == nil then
+            setWidgetVisible(widget, false)
+        else
+            local snapshot = getHealthSnapshot(character)
+            local color = getHealthColor(snapshot.HealthRatio, character.IsDead)
+            local x = math.floor((screenPosition.X or 0) - (width / 2) + 0.5)
+            local y = math.floor((screenPosition.Y or 0) - 56 + 0.5)
+            local maxX = math.max(margin, screenWidth - width - margin)
+            local maxY = math.max(margin, screenHeight - height - margin)
+            x = clamp(x, margin, maxX)
+            y = clamp(y, margin, maxY)
+
+            widget.Root.RectTransform.AbsoluteOffset = Point(x, y)
+            pcall(function() widget.Root.Visible = true end)
+            pcall(function() widget.Icon.Color = color end)
+            pcall(function() widget.Icon.TextColor = color end)
+            pcall(function() widget.HealthLine.Color = color end)
+
+            if markerLabels == "off" then
+                widget.Label.Text = ""
+                pcall(function() widget.Label.Visible = false end)
+                pcall(function() widget.HealthLine.Visible = false end)
+            else
+                widget.Label.Text = truncateToWidth(getCharacterName(character), MarkerBaseWidth - MarkerIconSize - 8, 0.95)
+                widget.Label.TextColor = color
+                pcall(function() widget.Label.Visible = true end)
+                pcall(function() widget.HealthLine.Visible = true end)
+            end
+        end
+    end
+
+    for index = #characters + 1, #markerWidgets do
+        setWidgetVisible(markerWidgets[index], false)
+    end
+end
+
 local function applySettingsInput(textBox, fallback, minValue, maxValue, snap)
     if textBox == nil then return fallback end
     local value = tonumber(tostring(textBox.Text))
@@ -456,6 +715,9 @@ local function openSettingsBox()
     local pendingSort = sortMode
     local pendingHealthTextMode = healthTextMode
     local pendingShowInjuredOnly = showInjuredOnly
+    local pendingMarkerMode = markerMode
+    local pendingMarkerLabels = markerLabels
+    local pendingHideNearbyMarkers = hideNearbyMarkers
     local pendingMaxRows = maxRows
     local pendingOpacity = panelOpacity
 
@@ -464,7 +726,7 @@ local function openSettingsBox()
     settingsBox.CanBeFocused = false
 
     local panelWidth = 486
-    local panelHeight = 392
+    local panelHeight = 474
     local panel = GUI.Frame(GUI.RectTransform(Point(panelWidth, panelHeight), settingsBox.RectTransform, GUI.Anchor.Center), "InnerFrameDark")
     panel.Color = Color(10, 18, 16, 226)
     panel.CanBeFocused = false
@@ -551,6 +813,9 @@ local function openSettingsBox()
         sortMode = pendingSort
         healthTextMode = pendingHealthTextMode
         showInjuredOnly = pendingShowInjuredOnly
+        markerMode = pendingMarkerMode
+        markerLabels = pendingMarkerLabels
+        hideNearbyMarkers = pendingHideNearbyMarkers
         maxRows = pendingMaxRows
         panelOpacity = pendingOpacity
         saveConfig()
@@ -645,8 +910,22 @@ local function openSettingsBox()
         livePreview()
     end)
 
-    addButton(Rectangle(104, 340, 88, 24), "Done", "Save typed values and close settings", applyAndClose)
-    addButton(Rectangle(200, 340, 88, 24), "Reset", "Reset HUD settings", function()
+    addText(panel, Rectangle(24, 326, 90, 18), "Markers", Color.White, 0.9, GUI.Alignment.CenterLeft)
+    addChoiceButtons({ { "off", "Off" }, { "players", "Players" }, { "crew", "Crew" } }, function() return pendingMarkerMode end, function(value) pendingMarkerMode = value end, 148, 322, 278, 22, "Crew markers")
+
+    addText(panel, Rectangle(24, 360, 90, 18), "Marker Labels", Color.White, 0.9, GUI.Alignment.CenterLeft)
+    addChoiceButtons({ { "off", "Off" }, { "name", "Name" } }, function() return pendingMarkerLabels end, function(value) pendingMarkerLabels = value end, 148, 356, 184, 22, "Marker labels")
+
+    addText(panel, Rectangle(24, 394, 90, 18), "Nearby", Color.White, 0.9, GUI.Alignment.CenterLeft)
+    local nearbyButton
+    nearbyButton = addButton(Rectangle(148, 390, 82, 22), pendingHideNearbyMarkers and "Hidden" or "Shown", "Hide markers for nearby crew", function()
+        pendingHideNearbyMarkers = not pendingHideNearbyMarkers
+        setButtonText(nearbyButton, pendingHideNearbyMarkers and "Hidden" or "Shown")
+        livePreview()
+    end)
+
+    addButton(Rectangle(104, 424, 88, 24), "Done", "Save typed values and close settings", applyAndClose)
+    addButton(Rectangle(200, 424, 88, 24), "Reset", "Reset HUD settings", function()
         displayScale = DefaultDisplayScale
         positionX = DefaultPositionX
         positionY = DefaultPositionY
@@ -654,6 +933,9 @@ local function openSettingsBox()
         sortMode = DefaultSortMode
         healthTextMode = DefaultHealthTextMode
         showInjuredOnly = DefaultShowInjuredOnly
+        markerMode = DefaultMarkerMode
+        markerLabels = DefaultMarkerLabels
+        hideNearbyMarkers = DefaultHideNearbyMarkers
         maxRows = DefaultMaxRows
         panelOpacity = DefaultPanelOpacity
         saveConfig()
@@ -661,7 +943,7 @@ local function openSettingsBox()
         removePanel()
         closeSettingsBox()
     end)
-    addButton(Rectangle(296, 340, 88, 24), "Close", "Close settings", closeSettingsBox)
+    addButton(Rectangle(296, 424, 88, 24), "Close", "Close settings", closeSettingsBox)
 
     settingsBox.AddToGUIUpdateList(false, 20)
 end
@@ -677,6 +959,9 @@ local function buildSignature(characters)
         sortMode,
         healthTextMode,
         tostring(showInjuredOnly),
+        markerMode,
+        markerLabels,
+        tostring(hideNearbyMarkers),
         tostring(maxRows),
         tostring(panelOpacity),
         tostring(#characters)
@@ -709,8 +994,7 @@ local function rebuildPanel(characters)
     local panelHeight = padding * 2 + headerHeight + scaleInt(2, scale) + visibleRows * rowHeight
     local panelPos = getPanelPosition(panelWidth, panelHeight, margin)
 
-    hudRoot = GUI.Frame(GUI.RectTransform(Vector2(1, 1)), nil)
-    hudRoot.CanBeFocused = false
+    ensureHudRoot()
 
     panelRoot = GUI.Frame(GUI.RectTransform(Point(panelWidth, panelHeight), hudRoot.RectTransform, GUI.Anchor.TopLeft), "InnerFrameDark")
     panelRoot.RectTransform.AbsoluteOffset = panelPos
@@ -834,8 +1118,11 @@ local function updatePanel(deltaTime)
         return
     end
 
+    local markerCharacters = getMarkerCharacters()
+
     rebuildTimer = rebuildTimer - (deltaTime or 0.0)
     if rebuildTimer > 0.0 and panelRoot ~= nil then
+        updateMarkers(markerCharacters)
         addPanelToGuiUpdateList()
         return
     end
@@ -846,7 +1133,9 @@ local function updatePanel(deltaTime)
     if signature ~= lastSignature or panelRoot == nil then
         lastSignature = signature
         rebuildPanel(characters)
+        updateMarkers(markerCharacters)
     elseif panelRoot ~= nil then
+        updateMarkers(markerCharacters)
         addPanelToGuiUpdateList()
     end
 end
