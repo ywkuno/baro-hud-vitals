@@ -44,6 +44,8 @@ local settingsBox = nil
 local rebuildTimer = 0.0
 local lastSignature = ""
 local loggedFirstDraw = false
+local updateFailed = false
+local updateFailureLogged = false
 
 local function clamp(value, minValue, maxValue)
     if value < minValue then return minValue end
@@ -74,6 +76,11 @@ local function parseBool(value, fallback)
     if text == "true" or text == "1" or text == "yes" or text == "on" then return true end
     if text == "false" or text == "0" or text == "no" or text == "off" then return false end
     return fallback
+end
+
+local function getOptionalBool(getter)
+    local ok, value = pcall(getter)
+    return ok and value == true
 end
 
 local function cycleOption(current, options)
@@ -648,12 +655,14 @@ local function rebuildPanel(characters)
 end
 
 local function updatePanel(deltaTime)
-    if GameMain.GameSession == nil or GUI.DisableHUD or GUI.InputBlockingMenuOpen then
+    local disableHud = getOptionalBool(function() return GUI.DisableHUD end)
+    local inputBlockingMenuOpen = getOptionalBool(function() return GUI.InputBlockingMenuOpen end)
+    if GameMain == nil or GameMain.GameSession == nil or disableHud or inputBlockingMenuOpen then
         removePanel()
         return
     end
 
-    if Character.CharacterList == nil or Character.CharacterList.Count == 0 then
+    if Character == nil or Character.CharacterList == nil or Character.CharacterList.Count == 0 then
         removePanel()
         return
     end
@@ -678,9 +687,15 @@ end
 loadConfig()
 
 Hook.Add("think", ID .. ".Update", function(deltaTime)
+    if updateFailed then return end
+
     local ok, err = pcall(updatePanel, deltaTime)
     if not ok then
-        print("[CrewHealthDisplay] HUD update failed. " .. tostring(err))
+        updateFailed = true
+        if not updateFailureLogged then
+            updateFailureLogged = true
+            print("[CrewHealthDisplay] HUD update disabled after error. " .. tostring(err))
+        end
         removePanel()
     elseif not loggedFirstDraw and panelRoot ~= nil then
         loggedFirstDraw = true

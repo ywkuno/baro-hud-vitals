@@ -14,6 +14,7 @@
 - Added a LuaCs `Lua/Autorun/init.lua` entrypoint so the client HUD script loads when the mod is enabled.
 - Added local settings persistence via `CrewHealthDisplayLua.json`.
 - Added publishable release files: `VERSION.txt`, `WORKSHOP_DESCRIPTION.md`, `TESTING.md`, and this changelog.
+- Added LuaCs-safe guards around optional Barotrauma HUD/menu state checks to avoid repeated console spam on runtimes where those GUI members are unavailable.
 
 ### Notes
 

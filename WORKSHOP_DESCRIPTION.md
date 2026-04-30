@@ -32,11 +32,11 @@ Start a round and confirm the console/log contains:
 - `[CrewHealthDisplay] Lua script initialized.`
 - `[CrewHealthDisplay] Lua HUD loaded.`
 
-Then confirm the HUD panel, HP bars, and `SET` settings button work.
+Then confirm the HUD panel, HP bars, and `SET` settings button work without repeated `[CrewHealthDisplay] HUD update failed` console messages.
 
 ## Latest Fixes
 
-- Version `1.0.0`: First public Lua-only release with the crew HP overlay, LuaCs autorun loading, clickable HUD settings, display modes, sorting, injured-only filtering, opacity, scale, row-count, and anchor controls.
+- Version `1.0.0`: First public Lua-only release with the crew HP overlay, LuaCs autorun loading, clickable HUD settings, display modes, sorting, injured-only filtering, opacity, scale, row-count, anchor controls, and LuaCs-safe HUD update guards.
 
 ## Publish Notes
 

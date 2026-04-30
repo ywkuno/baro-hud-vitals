@@ -10,7 +10,8 @@
 6. Confirm the log contains `[CrewHealthDisplay] Lua script initialized.`
 7. Confirm the log contains `[CrewHealthDisplay] Lua HUD loaded.`
 8. Confirm the HUD panel appears, HP bars update, and the `SET` button opens settings.
-9. If no `[CrewHealthDisplay]` log appears, confirm `Lua/Autorun/init.lua` is listed in `filelist.xml` and LuaCsForBarotrauma is enabled.
+9. Confirm the console does not repeat `[CrewHealthDisplay] HUD update failed` or `[CrewHealthDisplay] HUD update disabled after error`.
+10. If no `[CrewHealthDisplay]` log appears, confirm `Lua/Autorun/init.lua` is listed in `filelist.xml` and LuaCsForBarotrauma is enabled.
 
 ## Feature Checks
 
