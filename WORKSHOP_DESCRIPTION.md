@@ -1,17 +1,18 @@
-# Crew HP - Lua Port
+# Crew Vitals HUD
 
-Lightweight crew health HUD for Barotrauma, rebuilt as a Lua-only LuaCs client overlay.
+Crew Vitals HUD adds a clean crew health panel to Barotrauma, showing your crew's condition without opening the health interface.
 
 ## What It Does
 
-- Shows a compact crew health panel during rounds.
-- Displays current HP, downed state, and dead state at a glance.
-- Highlights the controlled character.
-- Supports compact, normal, and detailed display modes.
-- Can sort crew by original crew order, lowest health, name, or controlled character first.
-- Can show only injured crew when you want a quieter medical alert panel.
-- Uses clickable in-game settings controls for scale, opacity, anchors, display mode, sorting, injured-only filtering, and row count.
-- Saves scale, position, opacity, mode, sorting, filter, and row-count settings locally.
+- Adds an in-round crew health panel.
+- Shows HP bars, current health, downed crew, and dead crew.
+- Highlights your controlled character.
+- Supports Compact, Normal, and Detailed display modes.
+- Sorts by crew order, lowest health, name, or your character.
+- Includes an injured-only view for a quieter medical alert display.
+- Lets you adjust scale, opacity, position, row count, sort, mode, and health text style.
+- Previews most setting changes instantly while the settings panel stays open.
+- Saves your HUD settings locally.
 
 ## Requirements
 
@@ -19,25 +20,16 @@ Lightweight crew health HUD for Barotrauma, rebuilt as a Lua-only LuaCs client o
 - LuaCsForBarotrauma must be enabled.
 - Add LuaCsForBarotrauma as a required Workshop dependency after publishing.
 
-## Recommended Test Setup
+## How To Use
 
-Enable only:
+1. Enable LuaCsForBarotrauma.
+2. Enable Crew Vitals HUD.
+3. Start or load a round.
+4. Use the `SET` button on the HUD to adjust the display.
 
-- Vanilla core package.
-- LuaCsForBarotrauma.
-- Crew HP - Lua Port.
+## Notes
 
-Start a round and confirm the console/log contains:
-
-- `[CrewHealthDisplay] Lua script initialized.`
-- `[CrewHealthDisplay] Lua HUD loaded.`
-
-Then confirm the HUD panel, HP bars, and `SET` settings button work without repeated `[CrewHealthDisplay] HUD update failed` console messages.
-
-## Latest Fixes
-
-- Version `1.0.0`: First public Lua-only release with the crew HP overlay, LuaCs autorun loading, clickable HUD settings, display modes, sorting, injured-only filtering, opacity, scale, row-count, anchor controls, visible HUD child drawing, and LuaCs-safe HUD update guards.
-
-## Publish Notes
-
-This port intentionally ships Lua script content only. Do not add C# source, C# plugin folders, or compiled DLLs unless a future hard blocker is documented.
+- Version: `1.0.0`
+- Client-side HUD mod.
+- Built for LuaCsForBarotrauma.
+- No C# mod enabling is required for this mod.

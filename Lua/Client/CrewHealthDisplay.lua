@@ -1,7 +1,7 @@
 local ID = "CrewHealthDisplayLua"
 local ModVersion = "1.0.0"
 
-local PanelWidth = 260
+local PanelWidth = 286
 local Margin = 18
 local Padding = 10
 local HeaderHeight = 20
@@ -15,8 +15,9 @@ local DefaultPositionX = 1.0
 local DefaultPositionY = 0.0
 local DefaultDisplayMode = "normal"
 local DefaultSortMode = "crew"
+local DefaultHealthTextMode = "auto"
 local DefaultShowInjuredOnly = false
-local DefaultPanelOpacity = 174
+local DefaultPanelOpacity = 190
 local MinDisplayScale = 0.85
 local MaxDisplayScale = 1.75
 local DisplayScaleStep = 0.05
@@ -24,10 +25,20 @@ local MinRows = 3
 local MaxRows = 24
 local MinPanelOpacity = 80
 local MaxPanelOpacity = 230
+local ConfigDirPath = nil
 local ConfigPath = nil
 
 if SaveUtil ~= nil and SaveUtil.DefaultSaveFolder ~= nil then
     ConfigPath = SaveUtil.DefaultSaveFolder .. "/CrewHealthDisplayLua.json"
+end
+
+if ConfigPath == nil and Game ~= nil and Game.SaveFolder ~= nil then
+    ConfigDirPath = Game.SaveFolder .. "/ModConfigs"
+    ConfigPath = ConfigDirPath .. "/CrewHealthDisplayLua.json"
+    if ToolBox ~= nil and ToolBox.CleanUpPath ~= nil then
+        ConfigDirPath = ToolBox.CleanUpPath(ConfigDirPath)
+        ConfigPath = ToolBox.CleanUpPath(ConfigPath)
+    end
 end
 
 local displayScale = DefaultDisplayScale
@@ -35,10 +46,12 @@ local positionX = DefaultPositionX
 local positionY = DefaultPositionY
 local displayMode = DefaultDisplayMode
 local sortMode = DefaultSortMode
+local healthTextMode = DefaultHealthTextMode
 local showInjuredOnly = DefaultShowInjuredOnly
 local maxRows = DefaultMaxRows
 local panelOpacity = DefaultPanelOpacity
 
+local hudRoot = nil
 local panelRoot = nil
 local settingsBox = nil
 local rebuildTimer = 0.0
@@ -83,6 +96,37 @@ local function getOptionalBool(getter)
     return ok and value == true
 end
 
+local function getScreenSize()
+    local attempts = {
+        function()
+            local rect = GUI.Canvas.RectTransform.Rect
+            return rect.Width, rect.Height
+        end,
+        function()
+            local rect = GUI.Canvas.Rect
+            return rect.Width, rect.Height
+        end,
+        function()
+            local size = Game.GameScreen.Frame.Rect.Size
+            return size.X, size.Y
+        end,
+        function()
+            return GameMain.GraphicsWidth, GameMain.GraphicsHeight
+        end
+    }
+
+    for _, getter in ipairs(attempts) do
+        local ok, width, height = pcall(getter)
+        width = tonumber(width)
+        height = tonumber(height)
+        if ok and width ~= nil and height ~= nil and width > 0 and height > 0 then
+            return width, height
+        end
+    end
+
+    return 1600, 900
+end
+
 local function cycleOption(current, options)
     for index, option in ipairs(options) do
         if current == option then
@@ -124,11 +168,52 @@ local function getHealthColor(ratio, isDead)
     return Color(95, 210, 126)
 end
 
+local function getControlledCharacter()
+    local ok, controlled = pcall(function()
+        return Character and Character.Controlled or nil
+    end)
+    if ok then return controlled end
+    return nil
+end
+
+local function collectCharacters()
+    local result = {}
+    local seen = {}
+
+    local function add(character)
+        if character == nil or seen[character] then return end
+        seen[character] = true
+        table.insert(result, character)
+    end
+
+    add(getControlledCharacter())
+
+    local okList, list = pcall(function()
+        return Character and Character.CharacterList or nil
+    end)
+    if not okList or list == nil then return result end
+
+    pcall(function()
+        for _, character in pairs(list) do
+            add(character)
+        end
+    end)
+
+    pcall(function()
+        for character in list do
+            add(character)
+        end
+    end)
+
+    return result
+end
+
 local function shouldDrawCharacter(character)
     if character == nil then return false end
     if not character.Enabled then return false end
     if character.Removed then return false end
-    if Character.Controlled ~= nil and character.TeamID ~= Character.Controlled.TeamID then return false end
+    local controlled = getControlledCharacter()
+    if controlled ~= nil and character.TeamID ~= controlled.TeamID then return false end
     if not character.IsHuman then return false end
     if character.Info == nil then return false end
     if character.CharacterHealth == nil then return false end
@@ -170,7 +255,8 @@ end
 local function getDrawableCharacters()
     local candidates = {}
     local order = 0
-    for character in Character.CharacterList do
+    local controlled = getControlledCharacter()
+    for _, character in ipairs(collectCharacters()) do
         if shouldDrawCharacter(character) then
             local snapshot = getHealthSnapshot(character)
             if not showInjuredOnly or snapshot.IsInjured then
@@ -200,8 +286,8 @@ local function getDrawableCharacters()
         end)
     elseif sortMode == "controlled" then
         table.sort(candidates, function(a, b)
-            if a.Character == Character.Controlled then return true end
-            if b.Character == Character.Controlled then return false end
+            if a.Character == controlled then return true end
+            if b.Character == controlled then return false end
             return a.Order < b.Order
         end)
     end
@@ -215,10 +301,11 @@ local function getDrawableCharacters()
 end
 
 local function getPanelPosition(panelWidth, panelHeight, margin)
-    local screenWidth = math.max(1, GameMain.GraphicsWidth)
-    local screenHeight = math.max(1, GameMain.GraphicsHeight)
-    local minX = math.max(0, margin)
-    local minY = math.max(0, margin)
+    local screenWidth, screenHeight = getScreenSize()
+    screenWidth = math.max(1, screenWidth)
+    screenHeight = math.max(1, screenHeight)
+    local minX = panelWidth >= screenWidth and 0 or math.max(0, margin)
+    local minY = panelHeight >= screenHeight and 0 or math.max(0, margin)
     local maxX = math.max(minX, screenWidth - panelWidth - margin)
     local maxY = math.max(minY, screenHeight - panelHeight - margin)
     local x = math.floor(minX + (maxX - minX) * positionX + 0.5)
@@ -227,23 +314,45 @@ local function getPanelPosition(panelWidth, panelHeight, margin)
 end
 
 local function removePanel()
+    if hudRoot ~= nil then
+        GUI.RemoveFromUpdateList(hudRoot, true)
+        hudRoot.RectTransform.Parent = nil
+        hudRoot = nil
+    end
+
     if panelRoot ~= nil then
-        GUI.RemoveFromUpdateList(panelRoot, true)
         panelRoot.RectTransform.Parent = nil
         panelRoot = nil
     end
+end
+
+local function addPanelToGuiUpdateList()
+    if hudRoot ~= nil then
+        hudRoot.AddToGUIUpdateList()
+    end
+    if settingsBox ~= nil then
+        settingsBox.AddToGUIUpdateList(false, 20)
+    end
+end
+
+local function getCharacterListCount()
+    return #collectCharacters()
 end
 
 local function saveConfig()
     if ConfigPath == nil or File == nil or json == nil then return end
 
     local ok, err = pcall(function()
+        if ConfigDirPath ~= nil and File.CreateDirectory ~= nil then
+            File.CreateDirectory(ConfigDirPath)
+        end
         local data = {
             DisplayScale = displayScale,
             PositionX = positionX,
             PositionY = positionY,
             DisplayMode = displayMode,
             SortMode = sortMode,
+            HealthTextMode = healthTextMode,
             ShowInjuredOnly = showInjuredOnly,
             MaxRows = maxRows,
             PanelOpacity = panelOpacity
@@ -270,6 +379,7 @@ local function loadConfig()
         if data.PositionY ~= nil then positionY = clamp(tonumber(data.PositionY) or DefaultPositionY, 0.0, 1.0) end
         if data.DisplayMode ~= nil then displayMode = normalizeMode(data.DisplayMode, DefaultDisplayMode, { "compact", "normal", "detailed" }) end
         if data.SortMode ~= nil then sortMode = normalizeMode(data.SortMode, DefaultSortMode, { "crew", "lowest", "name", "controlled" }) end
+        if data.HealthTextMode ~= nil then healthTextMode = normalizeMode(data.HealthTextMode, DefaultHealthTextMode, { "auto", "value", "percent" }) end
         if data.ShowInjuredOnly ~= nil then showInjuredOnly = parseBool(data.ShowInjuredOnly, DefaultShowInjuredOnly) end
         if data.MaxRows ~= nil then maxRows = math.floor(clamp(tonumber(data.MaxRows) or DefaultMaxRows, MinRows, MaxRows) + 0.5) end
         if data.PanelOpacity ~= nil then panelOpacity = math.floor(clamp(tonumber(data.PanelOpacity) or DefaultPanelOpacity, MinPanelOpacity, MaxPanelOpacity) + 0.5) end
@@ -281,10 +391,18 @@ local function loadConfig()
         positionY = DefaultPositionY
         displayMode = DefaultDisplayMode
         sortMode = DefaultSortMode
+        healthTextMode = DefaultHealthTextMode
         showInjuredOnly = DefaultShowInjuredOnly
         maxRows = DefaultMaxRows
         panelOpacity = DefaultPanelOpacity
     end
+end
+
+local function setForceUpperCaseNo(component)
+    if component == nil or ForceUpperCase == nil or ForceUpperCase.No == nil then return end
+    pcall(function()
+        component.ForceUpperCase = ForceUpperCase.No
+    end)
 end
 
 local function addText(parent, rect, text, color, scale, alignment)
@@ -297,7 +415,7 @@ local function addText(parent, rect, text, color, scale, alignment)
         false)
     textBlock.RectTransform.AbsoluteOffset = Point(rect.X, rect.Y)
     textBlock.TextColor = color or Color.White
-    textBlock.ForceUpperCase = ForceUpperCase.No
+    setForceUpperCaseNo(textBlock)
     textBlock.CanBeFocused = false
     return textBlock
 end
@@ -320,42 +438,36 @@ local function applySettingsInput(textBox, fallback, minValue, maxValue, snap)
 end
 
 local function closeSettingsBox()
-    if settingsBox ~= nil and not settingsBox.Closed then
-        settingsBox.Close()
+    if settingsBox ~= nil then
+        GUI.RemoveFromUpdateList(settingsBox, true)
+        settingsBox.RectTransform.Parent = nil
+        settingsBox = nil
     end
-    settingsBox = nil
 end
 
 local function openSettingsBox()
-    if settingsBox ~= nil and not settingsBox.Closed then
+    if settingsBox ~= nil then
         closeSettingsBox()
         return
     end
 
-    settingsBox = GUI.MessageBox(
-        "Crew Health Display",
-        "",
-        { "Apply", "Reset", "Close" },
-        Vector2(0.34, 0.58),
-        Point(560, 560))
-
-    if settingsBox == nil or settingsBox.Content == nil then return end
-    settingsBox.DrawOnTop = true
-    settingsBox.Draggable = true
-
-    local root = GUI.LayoutGroup(
-        GUI.RectTransform(Vector2(1.0, 0.86), settingsBox.Content.RectTransform),
-        false,
-        GUI.Anchor.CenterLeft)
-    root.Stretch = true
-    root.RelativeSpacing = 0.035
-
     local pendingScale = displayScale
     local pendingMode = displayMode
     local pendingSort = sortMode
+    local pendingHealthTextMode = healthTextMode
     local pendingShowInjuredOnly = showInjuredOnly
     local pendingMaxRows = maxRows
     local pendingOpacity = panelOpacity
+
+    settingsBox = GUI.Frame(GUI.RectTransform(Vector2(1, 1)), nil)
+    settingsBox.Color = Color(0, 0, 0, 0)
+    settingsBox.CanBeFocused = false
+
+    local panelWidth = 486
+    local panelHeight = 392
+    local panel = GUI.Frame(GUI.RectTransform(Point(panelWidth, panelHeight), settingsBox.RectTransform, GUI.Anchor.Center), "InnerFrameDark")
+    panel.Color = Color(10, 18, 16, 226)
+    panel.CanBeFocused = false
 
     local function setButtonText(button, text)
         if button ~= nil then
@@ -363,13 +475,16 @@ local function openSettingsBox()
         end
     end
 
-    local function addSmallButton(parent, width, text, tooltip, onClick)
+    local livePreview = nil
+
+    local function addButton(rect, text, tooltip, onClick)
         local button = GUI.Button(
-            GUI.RectTransform(Vector2(width, 0.92), parent.RectTransform),
+            GUI.RectTransform(rect.Size, panel.RectTransform, GUI.Anchor.TopLeft),
             text,
             GUI.Alignment.Center,
             "GUIButtonSmall")
-        button.ForceUpperCase = ForceUpperCase.No
+        button.RectTransform.AbsoluteOffset = Point(rect.X, rect.Y)
+        setForceUpperCaseNo(button)
         button.ToolTip = tooltip or text
         button.OnClicked = function()
             if onClick ~= nil then onClick(button) end
@@ -378,133 +493,166 @@ local function openSettingsBox()
         return button
     end
 
-    GUI.TextBlock(GUI.RectTransform(Vector2(1.0, 0.16), root.RectTransform), "Size", nil, GUI.Style.Fonts[Identifier("SubHeadingFont")], GUI.Alignment.CenterLeft, false).ForceUpperCase = ForceUpperCase.No
+    local function addChoiceButtons(options, selectedGetter, selectedSetter, x, y, width, height, tooltipPrefix)
+        local buttons = {}
+        local count = #options
+        local gap = 5
+        local itemWidth = math.floor((width - gap * (count - 1)) / count)
 
-    local scaleRow = GUI.LayoutGroup(GUI.RectTransform(Vector2(1.0, 0.20), root.RectTransform), true, GUI.Anchor.CenterLeft)
-    scaleRow.Stretch = true
-    scaleRow.RelativeSpacing = 0.04
-    GUI.TextBlock(GUI.RectTransform(Vector2(0.30, 1.0), scaleRow.RectTransform), "Scale", nil, GUI.Style.Fonts[Identifier("SmallFont")], GUI.Alignment.CenterLeft, false).ForceUpperCase = ForceUpperCase.No
-    local scaleValueButton
-    addSmallButton(scaleRow, 0.16, "-", "Reduce HUD scale", function()
-        pendingScale = clampAndSnapScale(pendingScale - DisplayScaleStep)
-        setButtonText(scaleValueButton, string.format("%.2fx", pendingScale))
-    end)
-    scaleValueButton = addSmallButton(scaleRow, 0.28, string.format("%.2fx", pendingScale), "Current HUD scale", function()
-        pendingScale = DefaultDisplayScale
-        setButtonText(scaleValueButton, string.format("%.2fx", pendingScale))
-    end)
-    addSmallButton(scaleRow, 0.16, "+", "Increase HUD scale", function()
-        pendingScale = clampAndSnapScale(pendingScale + DisplayScaleStep)
-        setButtonText(scaleValueButton, string.format("%.2fx", pendingScale))
-    end)
+        local function refresh()
+            local selected = selectedGetter()
+            for _, item in ipairs(buttons) do
+                local label = item.Label
+                if item.Value == selected then
+                    item.Button.Text = "[" .. label .. "]"
+                    pcall(function() item.Button.Color = Color(56, 86, 80, 220) end)
+                else
+                    item.Button.Text = label
+                    pcall(function() item.Button.Color = Color.White end)
+                end
+            end
+        end
 
-    GUI.TextBlock(GUI.RectTransform(Vector2(1.0, 0.16), root.RectTransform), "Position", nil, GUI.Style.Fonts[Identifier("SubHeadingFont")], GUI.Alignment.CenterLeft, false).ForceUpperCase = ForceUpperCase.No
+        for index, option in ipairs(options) do
+            local buttonX = x + (index - 1) * (itemWidth + gap)
+            local optionValue = option[1]
+            local optionLabel = option[2]
+            local button = addButton(Rectangle(buttonX, y, itemWidth, height), optionLabel, tooltipPrefix .. ": " .. optionLabel, function()
+                selectedSetter(optionValue)
+                refresh()
+                if livePreview ~= nil then livePreview() end
+            end)
+            table.insert(buttons, { Button = button, Value = optionValue, Label = optionLabel })
+        end
 
-    local xRow = GUI.LayoutGroup(GUI.RectTransform(Vector2(1.0, 0.20), root.RectTransform), true, GUI.Anchor.CenterLeft)
-    xRow.Stretch = true
-    xRow.RelativeSpacing = 0.04
-    GUI.TextBlock(GUI.RectTransform(Vector2(0.45, 1.0), xRow.RectTransform), "X (0 left, 1 right)", nil, GUI.Style.Fonts[Identifier("SmallFont")], GUI.Alignment.CenterLeft, false).ForceUpperCase = ForceUpperCase.No
-    local xInput = GUI.TextBox(GUI.RectTransform(Vector2(0.32, 0.92), xRow.RectTransform), string.format("%.3f", positionX), nil, GUI.Style.Fonts[Identifier("SmallFont")], GUI.Alignment.Center, false)
+        refresh()
+    end
 
-    local yRow = GUI.LayoutGroup(GUI.RectTransform(Vector2(1.0, 0.20), root.RectTransform), true, GUI.Anchor.CenterLeft)
-    yRow.Stretch = true
-    yRow.RelativeSpacing = 0.04
-    GUI.TextBlock(GUI.RectTransform(Vector2(0.45, 1.0), yRow.RectTransform), "Y (0 top, 1 bottom)", nil, GUI.Style.Fonts[Identifier("SmallFont")], GUI.Alignment.CenterLeft, false).ForceUpperCase = ForceUpperCase.No
-    local yInput = GUI.TextBox(GUI.RectTransform(Vector2(0.32, 0.92), yRow.RectTransform), string.format("%.3f", positionY), nil, GUI.Style.Fonts[Identifier("SmallFont")], GUI.Alignment.Center, false)
+    local function addInput(rect, text)
+        local input = GUI.TextBox(
+            GUI.RectTransform(rect.Size, panel.RectTransform, GUI.Anchor.TopLeft),
+            text,
+            nil,
+            getFont(0.95),
+            GUI.Alignment.Center,
+            false)
+        input.RectTransform.AbsoluteOffset = Point(rect.X, rect.Y)
+        return input
+    end
 
-    local anchorRow = GUI.LayoutGroup(GUI.RectTransform(Vector2(1.0, 0.18), root.RectTransform), true, GUI.Anchor.CenterLeft)
-    anchorRow.Stretch = true
-    anchorRow.RelativeSpacing = 0.035
-    GUI.TextBlock(GUI.RectTransform(Vector2(0.22, 1.0), anchorRow.RectTransform), "Anchor", nil, GUI.Style.Fonts[Identifier("SmallFont")], GUI.Alignment.CenterLeft, false).ForceUpperCase = ForceUpperCase.No
-    addSmallButton(anchorRow, 0.17, "TL", "Top-left corner", function() xInput.Text = "0.000"; yInput.Text = "0.000" end)
-    addSmallButton(anchorRow, 0.17, "TR", "Top-right corner", function() xInput.Text = "1.000"; yInput.Text = "0.000" end)
-    addSmallButton(anchorRow, 0.17, "BL", "Bottom-left corner", function() xInput.Text = "0.000"; yInput.Text = "1.000" end)
-    addSmallButton(anchorRow, 0.17, "BR", "Bottom-right corner", function() xInput.Text = "1.000"; yInput.Text = "1.000" end)
+    local xInput = nil
+    local yInput = nil
 
-    local opacityRow = GUI.LayoutGroup(GUI.RectTransform(Vector2(1.0, 0.18), root.RectTransform), true, GUI.Anchor.CenterLeft)
-    opacityRow.Stretch = true
-    opacityRow.RelativeSpacing = 0.04
-    GUI.TextBlock(GUI.RectTransform(Vector2(0.30, 1.0), opacityRow.RectTransform), "Opacity", nil, GUI.Style.Fonts[Identifier("SmallFont")], GUI.Alignment.CenterLeft, false).ForceUpperCase = ForceUpperCase.No
-    local opacityValueButton
-    addSmallButton(opacityRow, 0.16, "-", "Reduce panel opacity", function()
-        pendingOpacity = math.floor(clamp(pendingOpacity - 10, MinPanelOpacity, MaxPanelOpacity) + 0.5)
-        setButtonText(opacityValueButton, tostring(pendingOpacity))
-    end)
-    opacityValueButton = addSmallButton(opacityRow, 0.28, tostring(pendingOpacity), "Current panel opacity", function()
-        pendingOpacity = DefaultPanelOpacity
-        setButtonText(opacityValueButton, tostring(pendingOpacity))
-    end)
-    addSmallButton(opacityRow, 0.16, "+", "Increase panel opacity", function()
-        pendingOpacity = math.floor(clamp(pendingOpacity + 10, MinPanelOpacity, MaxPanelOpacity) + 0.5)
-        setButtonText(opacityValueButton, tostring(pendingOpacity))
-    end)
-
-    local behaviorRow = GUI.LayoutGroup(GUI.RectTransform(Vector2(1.0, 0.20), root.RectTransform), true, GUI.Anchor.CenterLeft)
-    behaviorRow.Stretch = true
-    behaviorRow.RelativeSpacing = 0.04
-    local modeButton
-    GUI.TextBlock(GUI.RectTransform(Vector2(0.22, 1.0), behaviorRow.RectTransform), "Mode", nil, GUI.Style.Fonts[Identifier("SmallFont")], GUI.Alignment.CenterLeft, false).ForceUpperCase = ForceUpperCase.No
-    modeButton = addSmallButton(behaviorRow, 0.28, pendingMode, "Cycle HUD display mode", function()
-        pendingMode = cycleOption(pendingMode, { "compact", "normal", "detailed" })
-        setButtonText(modeButton, pendingMode)
-    end)
-    local sortButton
-    GUI.TextBlock(GUI.RectTransform(Vector2(0.17, 1.0), behaviorRow.RectTransform), "Sort", nil, GUI.Style.Fonts[Identifier("SmallFont")], GUI.Alignment.CenterLeft, false).ForceUpperCase = ForceUpperCase.No
-    sortButton = addSmallButton(behaviorRow, 0.27, pendingSort, "Cycle crew sorting", function()
-        pendingSort = cycleOption(pendingSort, { "crew", "lowest", "name", "controlled" })
-        setButtonText(sortButton, pendingSort)
-    end)
-
-    local filterRow = GUI.LayoutGroup(GUI.RectTransform(Vector2(1.0, 0.20), root.RectTransform), true, GUI.Anchor.CenterLeft)
-    filterRow.Stretch = true
-    filterRow.RelativeSpacing = 0.04
-    local injuredButton
-    GUI.TextBlock(GUI.RectTransform(Vector2(0.26, 1.0), filterRow.RectTransform), "Injured", nil, GUI.Style.Fonts[Identifier("SmallFont")], GUI.Alignment.CenterLeft, false).ForceUpperCase = ForceUpperCase.No
-    injuredButton = addSmallButton(filterRow, 0.20, pendingShowInjuredOnly and "on" or "off", "Toggle injured-only display", function()
-        pendingShowInjuredOnly = not pendingShowInjuredOnly
-        setButtonText(injuredButton, pendingShowInjuredOnly and "on" or "off")
-    end)
-    GUI.TextBlock(GUI.RectTransform(Vector2(0.15, 1.0), filterRow.RectTransform), "Rows", nil, GUI.Style.Fonts[Identifier("SmallFont")], GUI.Alignment.CenterLeft, false).ForceUpperCase = ForceUpperCase.No
-    local rowsValueButton
-    addSmallButton(filterRow, 0.12, "-", "Show fewer rows", function()
-        pendingMaxRows = math.floor(clamp(pendingMaxRows - 1, MinRows, MaxRows) + 0.5)
-        setButtonText(rowsValueButton, tostring(pendingMaxRows))
-    end)
-    rowsValueButton = addSmallButton(filterRow, 0.14, tostring(pendingMaxRows), "Current maximum visible rows", function()
-        pendingMaxRows = DefaultMaxRows
-        setButtonText(rowsValueButton, tostring(pendingMaxRows))
-    end)
-    addSmallButton(filterRow, 0.12, "+", "Show more rows", function()
-        pendingMaxRows = math.floor(clamp(pendingMaxRows + 1, MinRows, MaxRows) + 0.5)
-        setButtonText(rowsValueButton, tostring(pendingMaxRows))
-    end)
-
-    local hint = GUI.TextBlock(GUI.RectTransform(Vector2(1.0, 0.18), root.RectTransform), "Use buttons to cycle options. X/Y still accept precise normalized positions.", nil, GUI.Style.Fonts[Identifier("SmallFont")], GUI.Alignment.CenterLeft, true)
-    hint.TextColor = Color.LightGray
-    hint.ForceUpperCase = ForceUpperCase.No
-
-    settingsBox.Buttons[0].OnClicked = function()
+    livePreview = function()
         displayScale = pendingScale
         positionX = applySettingsInput(xInput, positionX, 0.0, 1.0, false)
         positionY = applySettingsInput(yInput, positionY, 0.0, 1.0, false)
         displayMode = pendingMode
         sortMode = pendingSort
+        healthTextMode = pendingHealthTextMode
         showInjuredOnly = pendingShowInjuredOnly
         maxRows = pendingMaxRows
         panelOpacity = pendingOpacity
         saveConfig()
         lastSignature = ""
         removePanel()
-        closeSettingsBox()
-        return true
     end
 
-    settingsBox.Buttons[1].OnClicked = function()
+    local function applyAndClose()
+        livePreview()
+        closeSettingsBox()
+    end
+
+    addText(panel, Rectangle(18, 14, panelWidth - 36, 22), "Crew Health Display", Color.White, 1.05, GUI.Alignment.Center)
+
+    addText(panel, Rectangle(24, 50, 100, 18), "Scale", Color.White, 0.9, GUI.Alignment.CenterLeft)
+    local scaleValueButton
+    addButton(Rectangle(148, 46, 44, 22), "-", "Reduce HUD scale", function()
+        pendingScale = clampAndSnapScale(pendingScale - DisplayScaleStep)
+        setButtonText(scaleValueButton, string.format("%.2fx", pendingScale))
+        livePreview()
+    end)
+    scaleValueButton = addButton(Rectangle(198, 46, 90, 22), string.format("%.2fx", pendingScale), "Current HUD scale", function()
+        pendingScale = DefaultDisplayScale
+        setButtonText(scaleValueButton, string.format("%.2fx", pendingScale))
+        livePreview()
+    end)
+    addButton(Rectangle(294, 46, 44, 22), "+", "Increase HUD scale", function()
+        pendingScale = clampAndSnapScale(pendingScale + DisplayScaleStep)
+        setButtonText(scaleValueButton, string.format("%.2fx", pendingScale))
+        livePreview()
+    end)
+
+    addText(panel, Rectangle(24, 82, 86, 18), "Opacity", Color.White, 0.9, GUI.Alignment.CenterLeft)
+    local opacityValueButton
+    addButton(Rectangle(148, 78, 44, 22), "-", "Reduce panel opacity", function()
+        pendingOpacity = math.floor(clamp(pendingOpacity - 10, MinPanelOpacity, MaxPanelOpacity) + 0.5)
+        setButtonText(opacityValueButton, tostring(pendingOpacity))
+        livePreview()
+    end)
+    opacityValueButton = addButton(Rectangle(198, 78, 90, 22), tostring(pendingOpacity), "Current panel opacity", function()
+        pendingOpacity = DefaultPanelOpacity
+        setButtonText(opacityValueButton, tostring(pendingOpacity))
+        livePreview()
+    end)
+    addButton(Rectangle(294, 78, 44, 22), "+", "Increase panel opacity", function()
+        pendingOpacity = math.floor(clamp(pendingOpacity + 10, MinPanelOpacity, MaxPanelOpacity) + 0.5)
+        setButtonText(opacityValueButton, tostring(pendingOpacity))
+        livePreview()
+    end)
+
+    addText(panel, Rectangle(24, 118, 140, 18), "Position", Color.White, 0.95, GUI.Alignment.CenterLeft)
+    addButton(Rectangle(148, 114, 74, 22), "Top Left", "Top-left corner", function() xInput.Text = "0.000"; yInput.Text = "0.000"; livePreview() end)
+    addButton(Rectangle(228, 114, 74, 22), "Top Right", "Top-right corner", function() xInput.Text = "1.000"; yInput.Text = "0.000"; livePreview() end)
+    addButton(Rectangle(308, 114, 74, 22), "Bot Left", "Bottom-left corner", function() xInput.Text = "0.000"; yInput.Text = "1.000"; livePreview() end)
+    addButton(Rectangle(388, 114, 74, 22), "Bot Right", "Bottom-right corner", function() xInput.Text = "1.000"; yInput.Text = "1.000"; livePreview() end)
+    addText(panel, Rectangle(24, 150, 112, 18), "Fine X", Color.White, 0.9, GUI.Alignment.CenterLeft)
+    xInput = addInput(Rectangle(148, 146, 82, 22), string.format("%.3f", positionX))
+    addText(panel, Rectangle(250, 150, 112, 18), "Fine Y", Color.White, 0.9, GUI.Alignment.CenterLeft)
+    yInput = addInput(Rectangle(344, 146, 82, 22), string.format("%.3f", positionY))
+
+    addText(panel, Rectangle(24, 190, 90, 18), "Mode", Color.White, 0.9, GUI.Alignment.CenterLeft)
+    addChoiceButtons({ { "compact", "Compact" }, { "normal", "Normal" }, { "detailed", "Detail" } }, function() return pendingMode end, function(value) pendingMode = value end, 148, 186, 278, 22, "HUD mode")
+
+    addText(panel, Rectangle(24, 224, 90, 18), "Sort", Color.White, 0.9, GUI.Alignment.CenterLeft)
+    addChoiceButtons({ { "crew", "Crew" }, { "lowest", "Lowest" }, { "name", "Name" }, { "controlled", "You" } }, function() return pendingSort end, function(value) pendingSort = value end, 148, 220, 278, 22, "Crew sort")
+
+    addText(panel, Rectangle(24, 258, 90, 18), "Health Text", Color.White, 0.9, GUI.Alignment.CenterLeft)
+    addChoiceButtons({ { "auto", "Auto" }, { "value", "Value" }, { "percent", "Percent" } }, function() return pendingHealthTextMode end, function(value) pendingHealthTextMode = value end, 148, 254, 278, 22, "Health text")
+
+    addText(panel, Rectangle(24, 292, 60, 18), "Injured", Color.White, 0.9, GUI.Alignment.CenterLeft)
+    local injuredButton
+    injuredButton = addButton(Rectangle(88, 288, 58, 22), pendingShowInjuredOnly and "on" or "off", "Toggle injured-only display", function()
+        pendingShowInjuredOnly = not pendingShowInjuredOnly
+        setButtonText(injuredButton, pendingShowInjuredOnly and "on" or "off")
+        livePreview()
+    end)
+    addText(panel, Rectangle(176, 292, 48, 18), "Rows", Color.White, 0.9, GUI.Alignment.CenterLeft)
+    local rowsValueButton
+    addButton(Rectangle(224, 288, 34, 22), "-", "Show fewer rows", function()
+        pendingMaxRows = math.floor(clamp(pendingMaxRows - 1, MinRows, MaxRows) + 0.5)
+        setButtonText(rowsValueButton, tostring(pendingMaxRows))
+        livePreview()
+    end)
+    rowsValueButton = addButton(Rectangle(264, 288, 42, 22), tostring(pendingMaxRows), "Current maximum visible rows", function()
+        pendingMaxRows = DefaultMaxRows
+        setButtonText(rowsValueButton, tostring(pendingMaxRows))
+        livePreview()
+    end)
+    addButton(Rectangle(312, 288, 34, 22), "+", "Show more rows", function()
+        pendingMaxRows = math.floor(clamp(pendingMaxRows + 1, MinRows, MaxRows) + 0.5)
+        setButtonText(rowsValueButton, tostring(pendingMaxRows))
+        livePreview()
+    end)
+
+    addButton(Rectangle(104, 340, 88, 24), "Done", "Save typed values and close settings", applyAndClose)
+    addButton(Rectangle(200, 340, 88, 24), "Reset", "Reset HUD settings", function()
         displayScale = DefaultDisplayScale
         positionX = DefaultPositionX
         positionY = DefaultPositionY
         displayMode = DefaultDisplayMode
         sortMode = DefaultSortMode
+        healthTextMode = DefaultHealthTextMode
         showInjuredOnly = DefaultShowInjuredOnly
         maxRows = DefaultMaxRows
         panelOpacity = DefaultPanelOpacity
@@ -512,24 +660,22 @@ local function openSettingsBox()
         lastSignature = ""
         removePanel()
         closeSettingsBox()
-        return true
-    end
+    end)
+    addButton(Rectangle(296, 340, 88, 24), "Close", "Close settings", closeSettingsBox)
 
-    settingsBox.Buttons[2].OnClicked = function()
-        closeSettingsBox()
-        return true
-    end
+    settingsBox.AddToGUIUpdateList(false, 20)
 end
 
 local function buildSignature(characters)
     local parts = {
-        tostring(GameMain.GraphicsWidth),
-        tostring(GameMain.GraphicsHeight),
+        tostring(select(1, getScreenSize())),
+        tostring(select(2, getScreenSize())),
         string.format("%.2f", displayScale),
         string.format("%.3f", positionX),
         string.format("%.3f", positionY),
         displayMode,
         sortMode,
+        healthTextMode,
         tostring(showInjuredOnly),
         tostring(maxRows),
         tostring(panelOpacity),
@@ -551,7 +697,7 @@ local function rebuildPanel(characters)
     removePanel()
 
     local scale = displayScale
-    local panelWidth = scaleInt(PanelWidth + (displayMode == "detailed" and 48 or displayMode == "compact" and -34 or 0), scale)
+    local panelWidth = scaleInt(PanelWidth + (displayMode == "detailed" and 54 or displayMode == "compact" and -26 or 0), scale)
     local margin = scaleInt(Margin, scale)
     local padding = scaleInt(Padding, scale)
     local headerHeight = scaleInt(HeaderHeight, scale)
@@ -560,17 +706,22 @@ local function rebuildPanel(characters)
     local settingsButtonWidth = scaleInt(38, scale)
     local settingsButtonHeight = scaleInt(17, scale)
     local visibleRows = math.max(#characters, 1)
-    local panelHeight = padding * 2 + headerHeight + visibleRows * rowHeight
+    local panelHeight = padding * 2 + headerHeight + scaleInt(2, scale) + visibleRows * rowHeight
     local panelPos = getPanelPosition(panelWidth, panelHeight, margin)
 
-    panelRoot = GUI.Frame(GUI.RectTransform(Point(panelWidth, panelHeight), GUI.Canvas.Instance, GUI.Anchor.TopLeft), nil)
+    hudRoot = GUI.Frame(GUI.RectTransform(Vector2(1, 1)), nil)
+    hudRoot.CanBeFocused = false
+
+    panelRoot = GUI.Frame(GUI.RectTransform(Point(panelWidth, panelHeight), hudRoot.RectTransform, GUI.Anchor.TopLeft), "InnerFrameDark")
     panelRoot.RectTransform.AbsoluteOffset = panelPos
-    panelRoot.Color = Color(0, 0, 0, panelOpacity)
+    panelRoot.Color = Color(8, 16, 18, panelOpacity)
     panelRoot.CanBeFocused = false
 
     local title = "Crew Health"
     if showInjuredOnly then title = title .. " - Injured" end
-    addText(panelRoot, Rectangle(padding, padding - scale, panelWidth - padding * 2 - settingsButtonWidth - scaleInt(8, scale), headerHeight), title, Color.White, scale, GUI.Alignment.CenterLeft)
+    addRect(panelRoot, Rectangle(0, 0, panelWidth, padding + headerHeight + scaleInt(2, scale)), Color(6, 24, 28, math.min(230, panelOpacity + 32)))
+    addRect(panelRoot, Rectangle(0, 0, scaleInt(3, scale), panelHeight), Color(64, 224, 208, 176))
+    addText(panelRoot, Rectangle(padding, padding - scale, panelWidth - padding * 2 - settingsButtonWidth - scaleInt(8, scale), headerHeight), title, Color(230, 255, 250), scale, GUI.Alignment.CenterLeft)
 
     local settingsButton = GUI.Button(
         GUI.RectTransform(Point(settingsButtonWidth, settingsButtonHeight), panelRoot.RectTransform, GUI.Anchor.TopLeft),
@@ -578,7 +729,7 @@ local function rebuildPanel(characters)
         GUI.Alignment.Center,
         "GUIButtonSmall")
     settingsButton.RectTransform.AbsoluteOffset = Point(panelWidth - padding - settingsButtonWidth, math.max(2, math.floor(padding / 2)))
-    settingsButton.ForceUpperCase = ForceUpperCase.No
+    setForceUpperCaseNo(settingsButton)
     settingsButton.ToolTip = "Crew Health Display Settings"
     settingsButton.OnClicked = function()
         openSettingsBox()
@@ -586,14 +737,14 @@ local function rebuildPanel(characters)
     end
 
     if #characters <= 0 then
-        local count = Character.CharacterList ~= nil and Character.CharacterList.Count or 0
-        addText(panelRoot, Rectangle(padding, padding + headerHeight, panelWidth - padding * 2, rowHeight), "No drawable crew (" .. tostring(count) .. " chars)", Color.LightGray, scale, GUI.Alignment.CenterLeft)
-        panelRoot.AddToGUIUpdateList(false, 1)
+        local count = getCharacterListCount()
+        addText(panelRoot, Rectangle(padding, padding + headerHeight + scaleInt(2, scale), panelWidth - padding * 2, rowHeight), "No drawable crew (" .. tostring(count) .. " chars)", Color.LightGray, scale, GUI.Alignment.CenterLeft)
+        addPanelToGuiUpdateList()
         return
     end
 
     for index, target in ipairs(characters) do
-        local y = padding + headerHeight + (index - 1) * rowHeight
+        local y = padding + headerHeight + scaleInt(2, scale) + (index - 1) * rowHeight
         local rowWidth = panelWidth - padding * 2
         local snapshot = getHealthSnapshot(target)
         local maxHealth = snapshot.MaxHealth
@@ -602,10 +753,19 @@ local function rebuildPanel(characters)
         local downedRatio = snapshot.DownedRatio
         local isDowned = snapshot.IsDowned
 
+        local controlled = getControlledCharacter()
+        local rowColor = index % 2 == 0 and Color(12, 28, 30, 72) or Color(10, 22, 24, 48)
+        if target == controlled then rowColor = Color(14, 50, 54, 118) end
         if target.IsDead then
-            addRect(panelRoot, Rectangle(padding - scaleInt(4, scale), y - 1, rowWidth + scaleInt(8, scale), rowHeight - 1), Color(95, 10, 10, 209))
+            rowColor = Color(95, 10, 10, 209)
         elseif isDowned then
-            addRect(panelRoot, Rectangle(padding - scaleInt(4, scale), y - 1, rowWidth + scaleInt(8, scale), rowHeight - 1), Color(80, 24, 18, 140))
+            rowColor = Color(80, 24, 18, 140)
+        elseif snapshot.IsInjured then
+            rowColor = Color(38, 34, 18, 92)
+        end
+        addRect(panelRoot, Rectangle(padding - scaleInt(4, scale), y - 1, rowWidth + scaleInt(8, scale), rowHeight - 1), rowColor)
+        if target == controlled then
+            addRect(panelRoot, Rectangle(padding - scaleInt(4, scale), y - 1, scaleInt(2, scale), rowHeight - 1), Color(64, 224, 208, 212))
         end
 
         local healthText
@@ -613,6 +773,10 @@ local function rebuildPanel(characters)
             healthText = "DEAD"
         elseif isDowned then
             healthText = "DOWN " .. tostring(math.ceil(downedRatio * 100.0)) .. "%"
+        elseif healthTextMode == "percent" then
+            healthText = tostring(math.ceil(healthRatio * 100.0)) .. "%"
+        elseif healthTextMode == "value" then
+            healthText = tostring(math.ceil(health))
         elseif displayMode == "compact" then
             healthText = tostring(math.ceil(health))
         else
@@ -620,23 +784,25 @@ local function rebuildPanel(characters)
         end
 
         local healthTextSize = measureText(healthText, scale)
-        local healthLabelWidth = math.floor(healthTextSize.X + 0.5) + scaleInt(8, scale)
-        local nameWidth = rowWidth - healthLabelWidth - scaleInt(8, scale)
+        local healthLabelWidth = math.max(scaleInt(58, scale), math.floor(healthTextSize.X + 0.5) + scaleInt(8, scale))
+        local nameWidth = math.max(scaleInt(62, scale), rowWidth - healthLabelWidth - scaleInt(10, scale))
         local name = truncateToWidth(getCharacterName(target), nameWidth, scale)
-        local textColor = target == Character.Controlled and Color.Cyan or Color.White
+        local textColor = target == controlled and Color(94, 244, 232) or Color(238, 250, 246)
         if isDowned then textColor = Color(255, 155, 155) end
         if target.IsDead then textColor = Color.White end
         addText(panelRoot, Rectangle(padding, y, nameWidth, rowHeight), name, textColor, scale, GUI.Alignment.TopLeft)
 
         local healthColor = getHealthColor(healthRatio, target.IsDead)
-        local healthX = padding + rowWidth - math.floor(healthTextSize.X + 0.5)
+        local healthX = padding + rowWidth - healthLabelWidth
         if target.IsDead then
-            addRect(panelRoot, Rectangle(healthX - scaleInt(4, scale), y, math.floor(healthTextSize.X + 0.5) + scaleInt(8, scale), scaleInt(16, scale)), Color(190, 20, 20))
+            addRect(panelRoot, Rectangle(healthX, y, healthLabelWidth, scaleInt(16, scale)), Color(190, 20, 20))
+        else
+            addRect(panelRoot, Rectangle(healthX, y, healthLabelWidth, scaleInt(16, scale)), Color(0, 0, 0, 72))
         end
-        addText(panelRoot, Rectangle(healthX, y, math.floor(healthTextSize.X + 0.5) + 2, rowHeight), healthText, target.IsDead and Color.White or isDowned and Color(255, 82, 82) or healthColor, scale, GUI.Alignment.TopLeft)
+        addText(panelRoot, Rectangle(healthX + scaleInt(4, scale), y, healthLabelWidth - scaleInt(8, scale), rowHeight), healthText, target.IsDead and Color.White or isDowned and Color(255, 82, 82) or healthColor, scale, GUI.Alignment.TopLeft)
 
         local barY = y + scaleInt(17, scale)
-        addRect(panelRoot, Rectangle(padding, barY, rowWidth, barHeight), Color(0, 0, 0, 191))
+        addRect(panelRoot, Rectangle(padding, barY, rowWidth, barHeight), Color(0, 0, 0, 184))
         local fillRatio = isDowned and downedRatio or healthRatio
         local fillWidth = math.floor((rowWidth - 2) * fillRatio)
         if fillWidth > 0 then
@@ -645,31 +811,32 @@ local function rebuildPanel(characters)
 
         if displayMode == "detailed" then
             local detailText = sortMode .. " sort"
-            if target == Character.Controlled then detailText = detailText .. " - controlled" end
+            if target == controlled then detailText = detailText .. " - controlled" end
             if snapshot.IsInjured and not target.IsDead and not isDowned then detailText = detailText .. " - injured" end
             addText(panelRoot, Rectangle(padding, y + scaleInt(20, scale), rowWidth, scaleInt(12, scale)), detailText, Color.LightGray, math.max(0.85, scale * 0.86), GUI.Alignment.TopLeft)
         end
     end
 
-    panelRoot.AddToGUIUpdateList(false, 1)
+    addPanelToGuiUpdateList()
 end
 
 local function updatePanel(deltaTime)
     local disableHud = getOptionalBool(function() return GUI.DisableHUD end)
     local inputBlockingMenuOpen = getOptionalBool(function() return GUI.InputBlockingMenuOpen end)
-    if GameMain == nil or GameMain.GameSession == nil or disableHud or inputBlockingMenuOpen then
+    if disableHud or inputBlockingMenuOpen then
         removePanel()
         return
     end
 
-    if Character == nil or Character.CharacterList == nil or Character.CharacterList.Count == 0 then
+    local characterCount = getCharacterListCount()
+    if Character == nil or characterCount <= 0 then
         removePanel()
         return
     end
 
     rebuildTimer = rebuildTimer - (deltaTime or 0.0)
     if rebuildTimer > 0.0 and panelRoot ~= nil then
-        panelRoot.AddToGUIUpdateList(false, 1)
+        addPanelToGuiUpdateList()
         return
     end
     rebuildTimer = 0.15
@@ -680,7 +847,7 @@ local function updatePanel(deltaTime)
         lastSignature = signature
         rebuildPanel(characters)
     elseif panelRoot ~= nil then
-        panelRoot.AddToGUIUpdateList(false, 1)
+        addPanelToGuiUpdateList()
     end
 end
 
@@ -701,6 +868,24 @@ Hook.Add("think", ID .. ".Update", function(deltaTime)
         loggedFirstDraw = true
         print("[CrewHealthDisplay] Lua HUD loaded.")
     end
+end)
+
+Hook.Patch("Barotrauma.GameScreen", "AddToGUIUpdateList", function()
+    if not updateFailed then
+        local ok, err = pcall(updatePanel, 0.0)
+        if not ok then
+            updateFailed = true
+            if not updateFailureLogged then
+                updateFailureLogged = true
+                print("[CrewHealthDisplay] HUD update disabled after GUI hook error. " .. tostring(err))
+            end
+            removePanel()
+        elseif not loggedFirstDraw and panelRoot ~= nil then
+            loggedFirstDraw = true
+            print("[CrewHealthDisplay] Lua HUD loaded.")
+        end
+    end
+    addPanelToGuiUpdateList()
 end)
 
 Hook.Add("roundEnd", ID .. ".RoundEnd", function()

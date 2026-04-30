@@ -1,10 +1,10 @@
-# Testing Crew HP - Lua Port
+# Testing Crew Vitals HUD
 
 ## Baseline Smoke Test
 
 1. Disable all non-core mods.
 2. Enable LuaCsForBarotrauma.
-3. Enable local mod `Crew HP - Lua Port`.
+3. Enable local mod `Crew Vitals HUD`.
 4. Do not enable LuaCs C# mods; this port should not need them.
 5. Start a round.
 6. Confirm the log contains `[CrewHealthDisplay] Lua script initialized.`
