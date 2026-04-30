@@ -24,7 +24,11 @@ local MinRows = 3
 local MaxRows = 24
 local MinPanelOpacity = 80
 local MaxPanelOpacity = 230
-local ConfigPath = SaveUtil.DefaultSaveFolder .. "/CrewHealthDisplayLua.json"
+local ConfigPath = nil
+
+if SaveUtil ~= nil and SaveUtil.DefaultSaveFolder ~= nil then
+    ConfigPath = SaveUtil.DefaultSaveFolder .. "/CrewHealthDisplayLua.json"
+end
 
 local displayScale = DefaultDisplayScale
 local positionX = DefaultPositionX
@@ -224,6 +228,8 @@ local function removePanel()
 end
 
 local function saveConfig()
+    if ConfigPath == nil or File == nil or json == nil then return end
+
     local ok, err = pcall(function()
         local data = {
             DisplayScale = displayScale,
@@ -243,6 +249,11 @@ local function saveConfig()
 end
 
 local function loadConfig()
+    if ConfigPath == nil or File == nil or json == nil then
+        print("[CrewHealthDisplay] Config persistence unavailable; using defaults.")
+        return
+    end
+
     local ok, err = pcall(function()
         if not File.Exists(ConfigPath) then return end
         local data = json.parse(File.Read(ConfigPath))
