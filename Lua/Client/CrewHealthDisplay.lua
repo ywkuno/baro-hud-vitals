@@ -1,5 +1,5 @@
 local ID = "CrewHealthDisplayLua"
-local ModVersion = "2.2.0"
+local ModVersion = "1.0.0"
 
 local PanelWidth = 260
 local Margin = 18

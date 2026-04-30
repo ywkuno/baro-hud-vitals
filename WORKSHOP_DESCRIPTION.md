@@ -36,7 +36,7 @@ Then confirm the HUD panel, HP bars, and `SET` settings button work.
 
 ## Latest Fixes
 
-- Version `2.2.0`: Replaced typed HUD settings with clickable buttons, cycle controls, toggles, and `+`/`-` steppers.
+- Version `1.0.0`: First public Lua-only release with the crew HP overlay, clickable HUD settings, display modes, sorting, injured-only filtering, opacity, scale, row-count, and anchor controls.
 
 ## Publish Notes
 
