@@ -588,7 +588,7 @@ local function rebuildPanel(characters)
     if #characters <= 0 then
         local count = Character.CharacterList ~= nil and Character.CharacterList.Count or 0
         addText(panelRoot, Rectangle(padding, padding + headerHeight, panelWidth - padding * 2, rowHeight), "No drawable crew (" .. tostring(count) .. " chars)", Color.LightGray, scale, GUI.Alignment.CenterLeft)
-        panelRoot.AddToGUIUpdateList(1)
+        panelRoot.AddToGUIUpdateList(false, 1)
         return
     end
 
@@ -651,7 +651,7 @@ local function rebuildPanel(characters)
         end
     end
 
-    panelRoot.AddToGUIUpdateList(1)
+    panelRoot.AddToGUIUpdateList(false, 1)
 end
 
 local function updatePanel(deltaTime)
@@ -669,7 +669,7 @@ local function updatePanel(deltaTime)
 
     rebuildTimer = rebuildTimer - (deltaTime or 0.0)
     if rebuildTimer > 0.0 and panelRoot ~= nil then
-        panelRoot.AddToGUIUpdateList(1)
+        panelRoot.AddToGUIUpdateList(false, 1)
         return
     end
     rebuildTimer = 0.15
@@ -680,7 +680,7 @@ local function updatePanel(deltaTime)
         lastSignature = signature
         rebuildPanel(characters)
     elseif panelRoot ~= nil then
-        panelRoot.AddToGUIUpdateList(1)
+        panelRoot.AddToGUIUpdateList(false, 1)
     end
 end
 

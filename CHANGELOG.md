@@ -15,6 +15,7 @@
 - Added local settings persistence via `CrewHealthDisplayLua.json`.
 - Added publishable release files: `VERSION.txt`, `WORKSHOP_DESCRIPTION.md`, `TESTING.md`, and this changelog.
 - Added LuaCs-safe guards around optional Barotrauma HUD/menu state checks to avoid repeated console spam on runtimes where those GUI members are unavailable.
+- Fixed the HUD draw update call so child elements such as names, HP bars, and the `SET` button are included.
 
 ### Notes
 
