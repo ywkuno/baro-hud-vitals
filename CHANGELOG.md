@@ -11,6 +11,7 @@
 - Added injured-only filtering for a quieter medical alert view.
 - Added configurable max visible rows, panel opacity, HUD scale, and screen position.
 - Added clickable `SET` menu controls with buttons, toggles, cycle controls, `+`/`-` steppers, and one-click corner anchors.
+- Added a LuaCs autorun entrypoint so the client HUD script loads when the mod is enabled.
 - Added local settings persistence via `CrewHealthDisplayLua.json`.
 - Added publishable release files: `VERSION.txt`, `WORKSHOP_DESCRIPTION.md`, `TESTING.md`, and this changelog.
 
