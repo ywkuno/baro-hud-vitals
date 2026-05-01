@@ -33,6 +33,8 @@ local MarkerNearDistance = 150.0
 local MarkerBaseWidth = 118
 local MarkerBaseHeight = 34
 local MarkerIconSize = 22
+local MarkerCursorScale = 0.38
+local MarkerCursorRotationOffset = math.pi / 3.0
 local ConfigDirPath = nil
 local ConfigPath = nil
 
@@ -610,7 +612,7 @@ local function createMarkerWidget(index)
             icon = image
             iconIsSprite = true
             icon.RectTransform.AbsoluteOffset = Point(0, 4)
-            pcall(function() icon.Scale = 0.75 end)
+            pcall(function() icon.Scale = MarkerCursorScale end)
         end
     end
 
@@ -696,7 +698,7 @@ local function updateMarkers(characters)
             pcall(function() widget.Icon.Color = color end)
             pcall(function() widget.Icon.TextColor = color end)
             if widget.IconIsSprite then
-                pcall(function() widget.Icon.Rotation = angle end)
+                pcall(function() widget.Icon.Rotation = angle + MarkerCursorRotationOffset end)
             else
                 widget.Icon.Text = getDirectionGlyph(dx, dy)
             end
