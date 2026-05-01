@@ -26,6 +26,7 @@
 - Click `Markers` through `Off`, `Players`, and `Crew`; confirm markers hide/show immediately.
 - Click `Marker Labels` through `Off` and `Name`; confirm marker labels hide/show immediately.
 - Toggle `Nearby`; confirm nearby crew markers hide/show according to the setting.
+- Move around or pan away from crew; confirm marker arrows rotate toward the crew member from your current view.
 
 ## Useful References
 

@@ -10,6 +10,7 @@
 
 [h3]Changed[/h3]
 [list]
+    [*]Crew markers now point toward crew members relative to your current view.
     [*]Expanded the SET panel with marker controls while keeping existing HUD settings live-previewed.
 [/list]
 

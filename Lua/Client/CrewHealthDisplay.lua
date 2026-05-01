@@ -301,6 +301,27 @@ local function getDistanceSquared(left, right)
     return dx * dx + dy * dy
 end
 
+local function getScreenAngle(dx, dy)
+    if math.abs(dx) < 0.001 and math.abs(dy) < 0.001 then return 0.0 end
+    if math.atan2 ~= nil then return math.atan2(dy, dx) end
+    if dx == 0 then
+        return dy >= 0 and math.pi * 0.5 or -math.pi * 0.5
+    end
+
+    local angle = math.atan(dy / dx)
+    if dx < 0 then
+        angle = angle + math.pi
+    end
+    return angle
+end
+
+local function getDirectionGlyph(dx, dy)
+    if math.abs(dx) >= math.abs(dy) then
+        return dx >= 0 and ">" or "<"
+    end
+    return dy >= 0 and "v" or "^"
+end
+
 local function getHealthSnapshot(character)
     local maxHealth = math.max(character.MaxHealth, 1.0)
     local rawHealth = character.Health or 0.0
@@ -646,6 +667,10 @@ local function updateMarkers(characters)
     end
 
     ensureHudRoot()
+    local originScreen = worldToScreen(getCharacterWorldPosition(getControlledCharacter()))
+    if originScreen == nil then
+        originScreen = { X = screenWidth * 0.5, Y = screenHeight * 0.5 }
+    end
 
     for index, character in ipairs(characters) do
         local widget = markerWidgets[index] or createMarkerWidget(index)
@@ -656,6 +681,9 @@ local function updateMarkers(characters)
         else
             local snapshot = getHealthSnapshot(character)
             local color = getHealthColor(snapshot.HealthRatio, character.IsDead)
+            local dx = (screenPosition.X or 0.0) - (originScreen.X or screenWidth * 0.5)
+            local dy = (screenPosition.Y or 0.0) - (originScreen.Y or screenHeight * 0.5)
+            local angle = getScreenAngle(dx, dy)
             local x = math.floor((screenPosition.X or 0) - (width / 2) + 0.5)
             local y = math.floor((screenPosition.Y or 0) - 56 + 0.5)
             local maxX = math.max(margin, screenWidth - width - margin)
@@ -667,6 +695,11 @@ local function updateMarkers(characters)
             pcall(function() widget.Root.Visible = true end)
             pcall(function() widget.Icon.Color = color end)
             pcall(function() widget.Icon.TextColor = color end)
+            if widget.IconIsSprite then
+                pcall(function() widget.Icon.Rotation = angle end)
+            else
+                widget.Icon.Text = getDirectionGlyph(dx, dy)
+            end
             pcall(function() widget.HealthLine.Color = color end)
 
             if markerLabels == "off" then

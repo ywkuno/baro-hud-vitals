@@ -3,11 +3,11 @@
 [h2]Description[/h2]
 Crew Vitals HUD adds a clean in-round crew health panel to Barotrauma, showing your crew's condition without opening the health interface.
 
-The HUD is built for quick scanning during active rounds: crew names, health bars, current health text, downed state, dead state, controlled-character highlighting, and optional crew/player markers.
+The HUD is built for quick scanning during active rounds: crew names, health bars, current health text, downed state, dead state, controlled-character highlighting, and optional directional crew/player markers.
 
 [h3]Content Added / Changed[/h3]
 [list]
-    [*]Added optional crew/player markers to help locate teammates in-game.
+    [*]Added optional directional crew/player markers to help locate teammates in-game.
     [*]Added health-colored marker labels for faster crew tracking.
     [*]Added marker settings for Off, Players, or Crew.
     [*]Added marker label and nearby-marker visibility settings.
@@ -38,7 +38,7 @@ The HUD is built for quick scanning during active rounds: crew names, health bar
 
 [h2]Latest Release[/h2]
 [list]
-    [*]v1.1.0 adds optional crew/player markers and marker settings.
+    [*]v1.1.0 adds optional directional crew/player markers and marker settings.
     [*]v1.0.0 added the crew vitals HUD, live-preview settings panel, display modes, sorting, injured-only filtering, and saved local settings.
 [/list]
 
