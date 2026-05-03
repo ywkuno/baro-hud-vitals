@@ -2,4 +2,5 @@
 <contentpackage name="Crew Vitals HUD" modversion="1.1.0" corepackage="False" gameversion="1.12.7.0">
   <Other file="%ModDir%/Lua/Autorun/init.lua" />
   <Other file="%ModDir%/Lua/Client/CrewHealthDisplay.lua" />
+  <Other file="%ModDir%/Content/UI/crew_marker_arrow.png" />
 </contentpackage>

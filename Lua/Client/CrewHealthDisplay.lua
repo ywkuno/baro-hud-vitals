@@ -20,6 +20,8 @@ local DefaultShowInjuredOnly = false
 local DefaultMarkerMode = "crew"
 local DefaultMarkerLabels = "name"
 local DefaultHideNearbyMarkers = false
+local DefaultMarkerColorMode = "health"
+local DefaultMarkerScale = 0.5
 local DefaultPanelOpacity = 190
 local MinDisplayScale = 0.85
 local MaxDisplayScale = 1.75
@@ -28,13 +30,18 @@ local MinRows = 3
 local MaxRows = 24
 local MinPanelOpacity = 80
 local MaxPanelOpacity = 230
+local MinMarkerScale = 0.35
+local MaxMarkerScale = 1.1
+local MarkerScaleStep = 0.05
 local MarkerEdgeMargin = 26
 local MarkerNearDistance = 150.0
 local MarkerBaseWidth = 118
 local MarkerBaseHeight = 34
 local MarkerIconSize = 22
 local MarkerCursorScale = 0.38
-local MarkerCursorRotationOffset = math.pi / 3.0
+local MarkerCursorRotationOffset = math.rad(65.0)
+local MarkerCustomArrowRotationOffset = math.pi * 0.5
+local MarkerCustomArrowRelativePath = "Content/UI/crew_marker_arrow.png"
 local ConfigDirPath = nil
 local ConfigPath = nil
 
@@ -61,6 +68,8 @@ local showInjuredOnly = DefaultShowInjuredOnly
 local markerMode = DefaultMarkerMode
 local markerLabels = DefaultMarkerLabels
 local hideNearbyMarkers = DefaultHideNearbyMarkers
+local markerColorMode = DefaultMarkerColorMode
+local markerScale = DefaultMarkerScale
 local maxRows = DefaultMaxRows
 local panelOpacity = DefaultPanelOpacity
 
@@ -69,12 +78,18 @@ local panelRoot = nil
 local markerWidgets = {}
 local markerSprite = nil
 local markerSpriteChecked = false
+local markerSpriteIsCustom = false
 local settingsBox = nil
 local rebuildTimer = 0.0
 local lastSignature = ""
 local loggedFirstDraw = false
 local updateFailed = false
 local updateFailureLogged = false
+local panelWidthCache = 0
+local panelHeightCache = 0
+local panelMarginCache = 0
+local dragSaveTimer = 0.0
+local dragPositionDirty = false
 
 local function clamp(value, minValue, maxValue)
     if value < minValue then return minValue end
@@ -89,6 +104,11 @@ end
 local function clampAndSnapScale(value)
     local clamped = clamp(value, MinDisplayScale, MaxDisplayScale)
     return math.floor((clamped / DisplayScaleStep) + 0.5) * DisplayScaleStep
+end
+
+local function clampAndSnapMarkerScale(value)
+    local clamped = clamp(value, MinMarkerScale, MaxMarkerScale)
+    return math.floor((clamped / MarkerScaleStep) + 0.5) * MarkerScaleStep
 end
 
 local function normalizeMode(value, fallback, allowed)
@@ -241,6 +261,60 @@ local function isPlayerCharacter(character)
     if character == nil then return false end
     local ok, value = pcall(function() return character.IsPlayer end)
     return ok and value == true
+end
+
+local function getCharacterJobIdentifier(character)
+    if character == nil or character.Info == nil or character.Info.Job == nil then return "" end
+
+    local attempts = {
+        function() return character.Info.Job.Prefab.Identifier end,
+        function() return character.Info.Job.Prefab.Identifier.Value end,
+        function() return character.Info.Job.Identifier end,
+        function() return character.Info.Job.Identifier.Value end
+    }
+
+    for _, getter in ipairs(attempts) do
+        local ok, value = pcall(getter)
+        if ok and value ~= nil then
+            local id = tostring(value):lower()
+            if id ~= "" then return id end
+        end
+    end
+
+    return ""
+end
+
+local function getJobUIColor(character)
+    if character == nil or character.Info == nil or character.Info.Job == nil then return nil end
+
+    local ok, color = pcall(function()
+        return character.Info.Job.Prefab.UIColor
+    end)
+    if ok and color ~= nil then return color end
+
+    local jobId = getCharacterJobIdentifier(character)
+    if jobId == "captain" then return Color(166, 186, 214) end
+    if jobId == "engineer" then return Color(224, 184, 110) end
+    if jobId == "mechanic" then return Color(128, 219, 230) end
+    if jobId == "securityofficer" then return Color(145, 122, 110) end
+    if jobId == "medicaldoctor" then return Color(207, 79, 48) end
+    if jobId == "assistant" then return Color(222, 232, 218) end
+
+    return Color(180, 218, 204)
+end
+
+local function getMarkerColor(character, snapshot)
+    local ratio = snapshot ~= nil and snapshot.HealthRatio or 1.0
+    local isDead = character ~= nil and character.IsDead == true
+
+    if markerColorMode == "job" or markerColorMode == "type" then
+        if isDead then return Color.Gray end
+        if ratio <= 0.25 then return Color(255, 120, 82) end
+        if ratio <= 0.55 then return Color(255, 214, 96) end
+        return getJobUIColor(character)
+    end
+
+    return getHealthColor(ratio, isDead)
 end
 
 local function getCharacterWorldPosition(character)
@@ -440,6 +514,29 @@ local function getPanelPosition(panelWidth, panelHeight, margin)
     return Point(clamp(x, minX, maxX), clamp(y, minY, maxY))
 end
 
+local function updatePositionFromPanelOffset(panelWidth, panelHeight, margin, offset)
+    if offset == nil then return false end
+
+    local screenWidth, screenHeight = getScreenSize()
+    screenWidth = math.max(1, screenWidth)
+    screenHeight = math.max(1, screenHeight)
+
+    local minX = panelWidth >= screenWidth and 0 or math.max(0, margin)
+    local minY = panelHeight >= screenHeight and 0 or math.max(0, margin)
+    local maxX = math.max(minX, screenWidth - panelWidth - margin)
+    local maxY = math.max(minY, screenHeight - panelHeight - margin)
+
+    local offsetX = tonumber(offset.X) or minX
+    local offsetY = tonumber(offset.Y) or minY
+    local newX = maxX == minX and 0.0 or clamp((offsetX - minX) / (maxX - minX), 0.0, 1.0)
+    local newY = maxY == minY and 0.0 or clamp((offsetY - minY) / (maxY - minY), 0.0, 1.0)
+    local changed = math.abs(newX - positionX) > 0.001 or math.abs(newY - positionY) > 0.001
+
+    positionX = newX
+    positionY = newY
+    return changed
+end
+
 local function ensureHudRoot()
     if hudRoot == nil then
         hudRoot = GUI.Frame(GUI.RectTransform(Vector2(1, 1)), nil)
@@ -463,6 +560,10 @@ local function removePanel()
     end
 
     markerWidgets = {}
+    panelWidthCache = 0
+    panelHeightCache = 0
+    panelMarginCache = 0
+    dragSaveTimer = 0.0
 end
 
 local function addPanelToGuiUpdateList()
@@ -496,6 +597,8 @@ local function saveConfig()
             MarkerMode = markerMode,
             MarkerLabels = markerLabels,
             HideNearbyMarkers = hideNearbyMarkers,
+            MarkerColorMode = markerColorMode,
+            MarkerScale = markerScale,
             MaxRows = maxRows,
             PanelOpacity = panelOpacity
         }
@@ -503,6 +606,31 @@ local function saveConfig()
     end)
     if not ok then
         print("[CrewHealthDisplay] Failed to save config. " .. tostring(err))
+    end
+end
+
+local function syncDraggedPanelPosition(deltaTime)
+    if panelRoot == nil or panelWidthCache <= 0 or panelHeightCache <= 0 then return end
+
+    local changed = updatePositionFromPanelOffset(
+        panelWidthCache,
+        panelHeightCache,
+        panelMarginCache,
+        panelRoot.RectTransform.AbsoluteOffset)
+
+    if changed then
+        dragPositionDirty = true
+    end
+
+    if dragPositionDirty then
+        dragSaveTimer = dragSaveTimer + (deltaTime or 0.0)
+        if dragSaveTimer >= 0.35 then
+            dragSaveTimer = 0.0
+            dragPositionDirty = false
+            saveConfig()
+        end
+    else
+        dragSaveTimer = 0.0
     end
 end
 
@@ -526,6 +654,9 @@ local function loadConfig()
         if data.MarkerMode ~= nil then markerMode = normalizeMode(data.MarkerMode, DefaultMarkerMode, { "off", "players", "crew" }) end
         if data.MarkerLabels ~= nil then markerLabels = normalizeMode(data.MarkerLabels, DefaultMarkerLabels, { "off", "name" }) end
         if data.HideNearbyMarkers ~= nil then hideNearbyMarkers = parseBool(data.HideNearbyMarkers, DefaultHideNearbyMarkers) end
+        if data.MarkerColorMode ~= nil then markerColorMode = normalizeMode(data.MarkerColorMode, DefaultMarkerColorMode, { "health", "job", "type" }) end
+        if markerColorMode == "type" then markerColorMode = "job" end
+        if data.MarkerScale ~= nil then markerScale = clampAndSnapMarkerScale(tonumber(data.MarkerScale) or DefaultMarkerScale) end
         if data.MaxRows ~= nil then maxRows = math.floor(clamp(tonumber(data.MaxRows) or DefaultMaxRows, MinRows, MaxRows) + 0.5) end
         if data.PanelOpacity ~= nil then panelOpacity = math.floor(clamp(tonumber(data.PanelOpacity) or DefaultPanelOpacity, MinPanelOpacity, MaxPanelOpacity) + 0.5) end
     end)
@@ -541,6 +672,8 @@ local function loadConfig()
         markerMode = DefaultMarkerMode
         markerLabels = DefaultMarkerLabels
         hideNearbyMarkers = DefaultHideNearbyMarkers
+        markerColorMode = DefaultMarkerColorMode
+        markerScale = DefaultMarkerScale
         maxRows = DefaultMaxRows
         panelOpacity = DefaultPanelOpacity
     end
@@ -576,9 +709,90 @@ local function addRect(parent, rect, color)
     return frame
 end
 
+local function normalizePath(path)
+    local value = tostring(path or ""):gsub("\\", "/")
+    return value:gsub("/+$", "")
+end
+
+local function fileExists(path)
+    path = normalizePath(path)
+    if path == "" then return false end
+
+    local ok, exists = pcall(function()
+        return File ~= nil and File.Exists ~= nil and File.Exists(path)
+    end)
+    if ok and exists == true then return true end
+
+    local okOpen, handle = pcall(function()
+        if io == nil or io.open == nil then return nil end
+        return io.open(path, "rb")
+    end)
+    if okOpen and handle ~= nil then
+        pcall(function() handle:close() end)
+        return true
+    end
+
+    return false
+end
+
+local function getPackageDirectory()
+    local detectedPath = ""
+
+    pcall(function()
+        if ContentPackageManager == nil or ContentPackageManager.EnabledPackages == nil then return end
+        for package in ContentPackageManager.EnabledPackages.All do
+            local name = ""
+            local ugcId = ""
+            local dir = ""
+            pcall(function() name = tostring(package.Name or package.name or "") end)
+            pcall(function() ugcId = tostring(package.UgcId or package.SteamWorkshopId or "") end)
+            pcall(function() dir = normalizePath(package.Dir) end)
+            if dir ~= "" and (name == "Crew Vitals HUD" or name == "Crew HP - Lua Port" or ugcId == "3717078074") then
+                detectedPath = dir
+                return
+            end
+        end
+    end)
+
+    if detectedPath ~= "" then return detectedPath end
+
+    local candidates = {
+        "LocalMods/Crew HP - Lua Port",
+        "LocalMods/Crew Vitals HUD",
+        "WorkshopMods/Installed/3717078074"
+    }
+    for _, path in ipairs(candidates) do
+        if fileExists(path .. "/" .. MarkerCustomArrowRelativePath) then return path end
+    end
+
+    return ""
+end
+
+local function loadSpriteFromPath(path)
+    path = normalizePath(path)
+    if path == "" or not fileExists(path) then return nil end
+
+    local ok, sprite = pcall(function()
+        return Sprite(path, nil, Vector2(0.5, 0.5), 0.0)
+    end)
+    if ok and sprite ~= nil then return sprite end
+
+    return nil
+end
+
 local function getMarkerSprite()
     if markerSpriteChecked then return markerSprite end
     markerSpriteChecked = true
+
+    local modPath = getPackageDirectory()
+    if modPath ~= "" then
+        local customSprite = loadSpriteFromPath(modPath .. "/" .. MarkerCustomArrowRelativePath)
+        if customSprite ~= nil then
+            markerSprite = customSprite
+            markerSpriteIsCustom = true
+            return markerSprite
+        end
+    end
 
     local ok, sprite = pcall(function()
         return GUI.Style.CursorSprite[GUI.CursorState.Default]
@@ -612,7 +826,7 @@ local function createMarkerWidget(index)
             icon = image
             iconIsSprite = true
             icon.RectTransform.AbsoluteOffset = Point(0, 4)
-            pcall(function() icon.Scale = MarkerCursorScale end)
+            pcall(function() icon.Scale = markerScale end)
         end
     end
 
@@ -682,23 +896,25 @@ local function updateMarkers(characters)
             setWidgetVisible(widget, false)
         else
             local snapshot = getHealthSnapshot(character)
-            local color = getHealthColor(snapshot.HealthRatio, character.IsDead)
-            local dx = (screenPosition.X or 0.0) - (originScreen.X or screenWidth * 0.5)
-            local dy = (screenPosition.Y or 0.0) - (originScreen.Y or screenHeight * 0.5)
-            local angle = getScreenAngle(dx, dy)
+            local color = getMarkerColor(character, snapshot)
             local x = math.floor((screenPosition.X or 0) - (width / 2) + 0.5)
             local y = math.floor((screenPosition.Y or 0) - 56 + 0.5)
             local maxX = math.max(margin, screenWidth - width - margin)
             local maxY = math.max(margin, screenHeight - height - margin)
             x = clamp(x, margin, maxX)
             y = clamp(y, margin, maxY)
+            local dx = (originScreen.X or screenWidth * 0.5) - (screenPosition.X or 0.0)
+            local dy = (originScreen.Y or screenHeight * 0.5) - (screenPosition.Y or 0.0)
+            local angle = getScreenAngle(dx, dy)
 
             widget.Root.RectTransform.AbsoluteOffset = Point(x, y)
             pcall(function() widget.Root.Visible = true end)
             pcall(function() widget.Icon.Color = color end)
             pcall(function() widget.Icon.TextColor = color end)
             if widget.IconIsSprite then
-                pcall(function() widget.Icon.Rotation = angle + MarkerCursorRotationOffset end)
+                pcall(function() widget.Icon.Scale = markerScale end)
+                local rotationOffset = markerSpriteIsCustom and MarkerCustomArrowRotationOffset or MarkerCursorRotationOffset
+                pcall(function() widget.Icon.Rotation = angle + rotationOffset end)
             else
                 widget.Icon.Text = getDirectionGlyph(dx, dy)
             end
@@ -753,6 +969,8 @@ local function openSettingsBox()
     local pendingMarkerMode = markerMode
     local pendingMarkerLabels = markerLabels
     local pendingHideNearbyMarkers = hideNearbyMarkers
+    local pendingMarkerColorMode = markerColorMode
+    local pendingMarkerScale = markerScale
     local pendingMaxRows = maxRows
     local pendingOpacity = panelOpacity
 
@@ -761,7 +979,7 @@ local function openSettingsBox()
     settingsBox.CanBeFocused = false
 
     local panelWidth = 486
-    local panelHeight = 474
+    local panelHeight = 548
     local panel = GUI.Frame(GUI.RectTransform(Point(panelWidth, panelHeight), settingsBox.RectTransform, GUI.Anchor.Center), "InnerFrameDark")
     panel.Color = Color(10, 18, 16, 226)
     panel.CanBeFocused = false
@@ -851,6 +1069,8 @@ local function openSettingsBox()
         markerMode = pendingMarkerMode
         markerLabels = pendingMarkerLabels
         hideNearbyMarkers = pendingHideNearbyMarkers
+        markerColorMode = pendingMarkerColorMode
+        markerScale = pendingMarkerScale
         maxRows = pendingMaxRows
         panelOpacity = pendingOpacity
         saveConfig()
@@ -951,16 +1171,37 @@ local function openSettingsBox()
     addText(panel, Rectangle(24, 360, 90, 18), "Marker Labels", Color.White, 0.9, GUI.Alignment.CenterLeft)
     addChoiceButtons({ { "off", "Off" }, { "name", "Name" } }, function() return pendingMarkerLabels end, function(value) pendingMarkerLabels = value end, 148, 356, 184, 22, "Marker labels")
 
-    addText(panel, Rectangle(24, 394, 90, 18), "Nearby", Color.White, 0.9, GUI.Alignment.CenterLeft)
+    addText(panel, Rectangle(24, 394, 90, 18), "Color Mode", Color.White, 0.9, GUI.Alignment.CenterLeft)
+    addChoiceButtons({ { "health", "Health" }, { "job", "Job" } }, function() return pendingMarkerColorMode end, function(value) pendingMarkerColorMode = value end, 148, 390, 184, 22, "HUD and marker color")
+
+    addText(panel, Rectangle(24, 428, 90, 18), "Marker Size", Color.White, 0.9, GUI.Alignment.CenterLeft)
+    local markerScaleValueButton
+    addButton(Rectangle(148, 424, 44, 22), "-", "Reduce marker size", function()
+        pendingMarkerScale = clampAndSnapMarkerScale(pendingMarkerScale - MarkerScaleStep)
+        setButtonText(markerScaleValueButton, string.format("%.2fx", pendingMarkerScale))
+        livePreview()
+    end)
+    markerScaleValueButton = addButton(Rectangle(198, 424, 90, 22), string.format("%.2fx", pendingMarkerScale), "Current marker size", function()
+        pendingMarkerScale = DefaultMarkerScale
+        setButtonText(markerScaleValueButton, string.format("%.2fx", pendingMarkerScale))
+        livePreview()
+    end)
+    addButton(Rectangle(294, 424, 44, 22), "+", "Increase marker size", function()
+        pendingMarkerScale = clampAndSnapMarkerScale(pendingMarkerScale + MarkerScaleStep)
+        setButtonText(markerScaleValueButton, string.format("%.2fx", pendingMarkerScale))
+        livePreview()
+    end)
+
+    addText(panel, Rectangle(24, 462, 90, 18), "Nearby", Color.White, 0.9, GUI.Alignment.CenterLeft)
     local nearbyButton
-    nearbyButton = addButton(Rectangle(148, 390, 82, 22), pendingHideNearbyMarkers and "Hidden" or "Shown", "Hide markers for nearby crew", function()
+    nearbyButton = addButton(Rectangle(148, 458, 82, 22), pendingHideNearbyMarkers and "Hidden" or "Shown", "Hide markers for nearby crew", function()
         pendingHideNearbyMarkers = not pendingHideNearbyMarkers
         setButtonText(nearbyButton, pendingHideNearbyMarkers and "Hidden" or "Shown")
         livePreview()
     end)
 
-    addButton(Rectangle(104, 424, 88, 24), "Done", "Save typed values and close settings", applyAndClose)
-    addButton(Rectangle(200, 424, 88, 24), "Reset", "Reset HUD settings", function()
+    addButton(Rectangle(104, 498, 88, 24), "Done", "Save typed values and close settings", applyAndClose)
+    addButton(Rectangle(200, 498, 88, 24), "Reset", "Reset HUD settings", function()
         displayScale = DefaultDisplayScale
         positionX = DefaultPositionX
         positionY = DefaultPositionY
@@ -971,6 +1212,8 @@ local function openSettingsBox()
         markerMode = DefaultMarkerMode
         markerLabels = DefaultMarkerLabels
         hideNearbyMarkers = DefaultHideNearbyMarkers
+        markerColorMode = DefaultMarkerColorMode
+        markerScale = DefaultMarkerScale
         maxRows = DefaultMaxRows
         panelOpacity = DefaultPanelOpacity
         saveConfig()
@@ -978,7 +1221,7 @@ local function openSettingsBox()
         removePanel()
         closeSettingsBox()
     end)
-    addButton(Rectangle(296, 424, 88, 24), "Close", "Close settings", closeSettingsBox)
+    addButton(Rectangle(296, 498, 88, 24), "Close", "Close settings", closeSettingsBox)
 
     settingsBox.AddToGUIUpdateList(false, 20)
 end
@@ -997,6 +1240,8 @@ local function buildSignature(characters)
         markerMode,
         markerLabels,
         tostring(hideNearbyMarkers),
+        markerColorMode,
+        string.format("%.2f", markerScale),
         tostring(maxRows),
         tostring(panelOpacity),
         tostring(#characters)
@@ -1028,6 +1273,9 @@ local function rebuildPanel(characters)
     local visibleRows = math.max(#characters, 1)
     local panelHeight = padding * 2 + headerHeight + scaleInt(2, scale) + visibleRows * rowHeight
     local panelPos = getPanelPosition(panelWidth, panelHeight, margin)
+    panelWidthCache = panelWidth
+    panelHeightCache = panelHeight
+    panelMarginCache = margin
 
     ensureHudRoot()
 
@@ -1041,6 +1289,14 @@ local function rebuildPanel(characters)
     addRect(panelRoot, Rectangle(0, 0, panelWidth, padding + headerHeight + scaleInt(2, scale)), Color(6, 24, 28, math.min(230, panelOpacity + 32)))
     addRect(panelRoot, Rectangle(0, 0, scaleInt(3, scale), panelHeight), Color(64, 224, 208, 176))
     addText(panelRoot, Rectangle(padding, padding - scale, panelWidth - padding * 2 - settingsButtonWidth - scaleInt(8, scale), headerHeight), title, Color(230, 255, 250), scale, GUI.Alignment.CenterLeft)
+
+    local dragHandleWidth = math.max(1, panelWidth - padding * 2 - settingsButtonWidth - scaleInt(10, scale))
+    local dragHandle = GUI.DragHandle(
+        GUI.RectTransform(Point(dragHandleWidth, padding + headerHeight + scaleInt(2, scale)), panelRoot.RectTransform, GUI.Anchor.TopLeft),
+        panelRoot.RectTransform,
+        nil)
+    dragHandle.RectTransform.AbsoluteOffset = Point(0, 0)
+    dragHandle.ToolTip = "Drag to move"
 
     local settingsButton = GUI.Button(
         GUI.RectTransform(Point(settingsButtonWidth, settingsButtonHeight), panelRoot.RectTransform, GUI.Anchor.TopLeft),
@@ -1111,7 +1367,7 @@ local function rebuildPanel(characters)
         if target.IsDead then textColor = Color.White end
         addText(panelRoot, Rectangle(padding, y, nameWidth, rowHeight), name, textColor, scale, GUI.Alignment.TopLeft)
 
-        local healthColor = getHealthColor(healthRatio, target.IsDead)
+        local healthColor = getMarkerColor(target, snapshot)
         local healthX = padding + rowWidth - healthLabelWidth
         if target.IsDead then
             addRect(panelRoot, Rectangle(healthX, y, healthLabelWidth, scaleInt(16, scale)), Color(190, 20, 20))
@@ -1154,6 +1410,7 @@ local function updatePanel(deltaTime)
     end
 
     local markerCharacters = getMarkerCharacters()
+    syncDraggedPanelPosition(deltaTime)
 
     rebuildTimer = rebuildTimer - (deltaTime or 0.0)
     if rebuildTimer > 0.0 and panelRoot ~= nil then

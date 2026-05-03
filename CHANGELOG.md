@@ -6,14 +6,21 @@
     [*]Added health-colored marker names so injured, downed, and dead crew are easier to spot.
     [*]Added marker settings for Off, Players, or Crew.
     [*]Added marker label and nearby-marker visibility settings.
+    [*]Added unified color modes for health-based or job-themed HUD and marker coloring.
+    [*]Added marker size tuning in the SET panel.
 [/list]
 
 [h3]Changed[/h3]
 [list]
-    [*]Crew markers now point toward crew members relative to your current view.
-    [*]Calibrated crew marker arrow direction to match the cursor graphic.
-    [*]Reduced crew marker cursor size for a cleaner view.
+    [*]Crew markers now point from your controlled character toward each teammate.
+    [*]Added a clearer custom marker arrow with a consistent default direction.
     [*]Expanded the SET panel with marker controls while keeping existing HUD settings live-previewed.
+[/list]
+
+[h3]Note[/h3]
+[list]
+    [*]Crew markers are an optional comfort feature for groups that prefer easier crew awareness and less tracking overhead.
+    [*]For a closer vanilla feel built around limited information, careful navigation, and crew comms, leave markers disabled in the SET panel.
 [/list]
 
 [h2]1.0.0 - Initial Release[/h2]
