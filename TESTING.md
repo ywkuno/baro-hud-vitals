@@ -25,8 +25,10 @@
 - Use `Scale` `+` and `-`; confirm the HUD grows and shrinks without overlapping the `SET` button.
 - Click `Markers` through `Off`, `Players`, and `Crew`; confirm markers hide/show immediately.
 - Click `Marker Labels` through `Off` and `Name`; confirm marker labels hide/show immediately.
+- Click `Color Mode` through `Health` and `Job`; confirm the HUD bars/text and crew markers switch between condition colors and job-themed colors.
+- Use `Marker Size` `+` and `-`; confirm marker arrows resize immediately without breaking labels.
 - Toggle `Nearby`; confirm nearby crew markers hide/show according to the setting.
-- Move around or pan away from crew; confirm marker arrows rotate toward the crew member from your current view.
+- Move around or pan away from crew; confirm marker arrows rotate toward your controlled character.
 
 ## Useful References
 

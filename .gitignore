@@ -1,0 +1,21 @@
+# Local Barotrauma publish metadata
+expectedhash.txt
+installtime.txt
+
+# Local/editor noise
+.DS_Store
+Thumbs.db
+*.tmp
+*.bak
+*.log
+
+# Workshop/media assets kept outside the public repo
+image.png
+
+# Local marker editing scratch assets
+Content/UI/aligned_marker.png
+Content/UI/crew_marker_arrow_unedited.png
+
+# Generated dependency caches
+node_modules/
+.npm/
